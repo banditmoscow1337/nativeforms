@@ -1,0 +1,446 @@
+package core
+
+import (
+	"sync"
+	"time"
+
+	"github.com/banditmoscow1337/nativeforms/font"
+)
+
+type notification struct {
+	text     string
+	deadline time.Time
+}
+
+// SmoothScroller is optionally implemented by scrollable widgets that animate
+// scroll offsets across frames.
+type SmoothScroller interface {
+	StepSmoothScroll(dt float64) bool
+}
+
+func stepSmoothTree(component Component, dt float64) bool {
+	if component == nil {
+		return false
+	}
+	state := component.UIState()
+	if !state.Visible() {
+		return false
+	}
+	active := false
+	if scroller, ok := component.(SmoothScroller); ok {
+		if scroller.StepSmoothScroll(dt) {
+			active = true
+		}
+	}
+	for _, child := range state.children {
+		if stepSmoothTree(child, dt) {
+			active = true
+		}
+	}
+	return active
+}
+
+// Frame holds the recorded [DrawCommand] list and viewport size for one frame.
+type Frame struct {
+	Width, Height int
+	Commands      []DrawCommand
+}
+
+// Manager coordinates layout, painting, input routing, focus, popups, themes,
+// and localization for a window's component tree.
+type Manager struct {
+	mu                   sync.RWMutex
+	root                 Component
+	visible              bool
+	interactive          bool
+	unhandled            func(Event) bool
+	theme                Theme
+	fonts                *font.Context
+	lang                 *LanguageManager
+	displayScale         float32
+	backingScale         float32
+	focused              Component
+	hovered              Component
+	captured             Component
+	capturedButton       MouseButton
+	pointer              Vec2
+	consumeUnhandled     bool
+	gameNavigation       bool
+	dirtyLayout          bool
+	dirtyPaint           bool
+	smoothActive         bool
+	smoothDue            time.Time
+	layoutGen            uint64
+	wake                 func()
+	clipboardRead        func() (string, error)
+	clipboardWrite       func(string) error
+	clock                func() time.Time
+	frameObserver        func(FrameSample)
+	frameObserverOptions FrameObserverOptions
+	frameTrace           *FrameTrace
+	caretDue             time.Time
+	popups               []popupEntry
+	nextPopup            PopupID
+	tooltipID            PopupID
+	shortcuts            map[ShortcutID]Shortcut
+	nextShortcut         ShortcutID
+	postMu               sync.Mutex
+	pending              []func()
+
+	notificationMu sync.Mutex
+	notifications  []notification
+
+	frame        Frame
+	prevCmdCount int
+	clips        []Rect
+	clipStorage  [16]Rect
+	frameTheme   Theme
+	canvas       Canvas
+	traceStorage FrameTrace
+	layoutWidth  int
+	layoutHeight int
+}
+
+// New creates a [Manager] initialized with [DefaultTheme] and scale 1.0.
+func New() *Manager {
+	m := &Manager{
+		visible:      true,
+		theme:        DefaultTheme(),
+		displayScale: 1,
+		backingScale: 1,
+		dirtyLayout:  true,
+		dirtyPaint:   true,
+		layoutGen:    1,
+		clock:        time.Now,
+	}
+	m.clips = m.clipStorage[:0]
+	return m
+}
+
+// Close detaches and releases the root component tree, closes all popups, and
+// clears retained references held by the Manager.
+func (manager *Manager) Close() {
+	if manager == nil {
+		return
+	}
+	for manager.CloseTopPopup() {
+	}
+	manager.mu.Lock()
+	_ = manager.clearInteractionLocked()
+	oldRoot := manager.root
+	manager.root = nil
+	manager.wake = nil
+	manager.clipboardRead, manager.clipboardWrite = nil, nil
+	manager.unhandled = nil
+	manager.frameObserver = nil
+	manager.lang = nil
+	clear(manager.shortcuts)
+	manager.mu.Unlock()
+
+	manager.ClearNotifications()
+	manager.postMu.Lock()
+	manager.pending = nil
+	manager.postMu.Unlock()
+
+	if oldRoot != nil {
+		BindTree(oldRoot, nil, nil)
+		ReleaseComponent(oldRoot)
+	}
+	manager.clearPinnedCommandPointers(0, max(len(manager.frame.Commands), manager.prevCmdCount))
+	manager.frame.Commands = nil
+	manager.prevCmdCount = 0
+}
+
+func (manager *Manager) Now() time.Time {
+	if manager.clock != nil {
+		return manager.clock()
+	}
+	return time.Now()
+}
+
+func estimateTreeCommands(component Component) int {
+	if component == nil {
+		return 0
+	}
+	count := 2
+	includeChildren := true
+	if est, ok := component.(CommandCountEstimator); ok {
+		count, includeChildren = est.EstimateCommandCount()
+	}
+	if !includeChildren {
+		return count
+	}
+	for _, child := range component.UIState().children {
+		count += estimateTreeCommands(child)
+	}
+	return count
+}
+
+func (manager *Manager) SetRoot(root Component) {
+	for manager.CloseTopPopup() {
+	}
+	manager.mu.Lock()
+	blurred := manager.clearInteractionLocked()
+	if manager.root != nil && !SameComponent(manager.root, root) {
+		BindTree(manager.root, nil, nil)
+	}
+	manager.root = root
+	BindTree(root, nil, manager)
+	ApplyTheme(root, manager.theme)
+	lm := manager.lang
+	if est := estimateTreeCommands(root); est > cap(manager.frame.Commands) {
+		manager.frame.Commands = make([]DrawCommand, 0, est+64)
+		manager.prevCmdCount = 0
+	}
+	manager.mu.Unlock()
+	if lm != nil && root != nil {
+		applyLocale(root, lm)
+	}
+	if blurred != nil {
+		blurred.Handle(Event{Type: FocusLost})
+	}
+	manager.InvalidateLayout()
+}
+
+// LayoutGeneration returns the monotonic layout counter incremented on every layout pass.
+func (manager *Manager) LayoutGeneration() uint64 { return manager.layoutGen }
+
+// Focused returns the currently focused component, if any.
+func (manager *Manager) Focused() Component { return manager.focused }
+
+// PopupCount returns the number of currently open popups.
+func (manager *Manager) PopupCount() int {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return len(manager.popups)
+}
+
+// PopupContent returns the content component of the i-th open popup.
+func (manager *Manager) PopupContent(index int) Component {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if index < 0 || index >= len(manager.popups) {
+		return nil
+	}
+	return manager.popups[index].content
+}
+
+// Captured returns the component currently holding pointer capture, if any.
+func (manager *Manager) Captured() Component { return manager.captured }
+
+// SetHovered sets the currently hovered component (primarily for testing).
+func (manager *Manager) SetHovered(c Component) { manager.hovered = c }
+
+// SetClock overrides the clock used for animations, carets, and notifications.
+func (manager *Manager) SetClock(fn func() time.Time) { manager.clock = fn }
+
+// NotificationCount returns the number of active notifications.
+func (manager *Manager) NotificationCount() int { return len(manager.notifications) }
+
+// NotificationText returns the text of the i-th active notification.
+func (manager *Manager) NotificationText(index int) string {
+	if index < 0 || index >= len(manager.notifications) {
+		return ""
+	}
+	return manager.notifications[index].text
+}
+
+func (manager *Manager) Root() Component {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.root
+}
+
+func (manager *Manager) finishClearInteraction(blurred Component) {
+	if blurred != nil {
+		blurred.Handle(Event{Type: FocusLost})
+		manager.closeUnfocusedPopupsOutside(nil)
+	}
+	manager.InvalidatePaint()
+}
+
+func (manager *Manager) updateActiveFlag(field *bool, value bool) {
+	manager.mu.Lock()
+	*field = value
+	var blurred Component
+	if !value {
+		blurred = manager.clearInteractionLocked()
+	}
+	manager.mu.Unlock()
+	manager.finishClearInteraction(blurred)
+}
+
+func (manager *Manager) SetVisible(visible bool) {
+	manager.updateActiveFlag(&manager.visible, visible)
+}
+
+func (manager *Manager) Visible() bool {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.visible
+}
+
+func (manager *Manager) SetInteractive(interactive bool) {
+	manager.updateActiveFlag(&manager.interactive, interactive)
+}
+
+func (manager *Manager) Interactive() bool {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.interactive
+}
+
+func (manager *Manager) WantsCursor() bool {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.visible && manager.interactive && manager.root != nil
+}
+
+func (manager *Manager) SetUnhandledEventHandler(handler func(Event) bool) {
+	manager.mu.Lock()
+	manager.unhandled = handler
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) UnhandledEventHandler() func(Event) bool {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.unhandled
+}
+
+func (manager *Manager) SetTheme(theme Theme) {
+	manager.mu.Lock()
+	prev := manager.theme
+	manager.theme = theme
+	ApplyTheme(manager.root, theme)
+	for _, popup := range manager.popups {
+		ApplyTheme(popup.content, theme)
+	}
+	lm := manager.lang
+	manager.mu.Unlock()
+	if prev.FontSize != theme.FontSize || prev.ControlHeight != theme.ControlHeight {
+		if lm != nil {
+			manager.RefreshLocale()
+		} else {
+			manager.InvalidateLayout()
+		}
+	} else {
+		manager.InvalidatePaint()
+	}
+}
+
+func (manager *Manager) Theme() Theme {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.theme
+}
+
+func (manager *Manager) SetFontContext(ctx *font.Context) {
+	manager.mu.Lock()
+	manager.fonts = ctx
+	lm := manager.lang
+	manager.mu.Unlock()
+	if lm != nil {
+		manager.RefreshLocale()
+	} else {
+		manager.InvalidateLayout()
+	}
+}
+
+func (manager *Manager) FontContext() *font.Context {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.fonts
+}
+
+// SetDisplayScale sets the UI/DPI scale factor (1.0 = 100%, 1.5 = 150%, etc.).
+// Desktop backends scale the logical viewport and glyph rasterization accordingly.
+func (manager *Manager) SetDisplayScale(scale float32) {
+	if !(scale > 0 && scale <= 8) {
+		scale = 1
+	}
+	manager.mu.Lock()
+	changed := manager.displayScale != scale
+	manager.displayScale = scale
+	lm := manager.lang
+	manager.mu.Unlock()
+	if changed {
+		if lm != nil {
+			manager.RefreshLocale()
+		} else {
+			manager.InvalidateLayout()
+		}
+	}
+}
+
+func (manager *Manager) DisplayScale() float32 {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if !(manager.displayScale > 0 && manager.displayScale <= 8) {
+		return 1
+	}
+	return manager.displayScale
+}
+
+// SetBackingScale records the OS monitor pixel-per-point backing scale (such as
+// 2.0 on Retina displays) without overwriting the user/application DisplayScale.
+func (manager *Manager) SetBackingScale(scale float32) {
+	if !(scale > 0 && scale <= 8) {
+		scale = 1
+	}
+	manager.mu.Lock()
+	changed := manager.backingScale != scale
+	manager.backingScale = scale
+	manager.mu.Unlock()
+	if changed {
+		manager.InvalidateLayout()
+	}
+}
+
+func (manager *Manager) BackingScale() float32 {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if !(manager.backingScale > 0 && manager.backingScale <= 8) {
+		return 1
+	}
+	return manager.backingScale
+}
+
+func (manager *Manager) effectiveScaleLocked() float32 {
+	ds := manager.displayScale
+	if !(ds > 0 && ds <= 8) {
+		ds = 1
+	}
+	bs := manager.backingScale
+	if !(bs > 0 && bs <= 8) {
+		bs = 1
+	}
+	return MinFloat32(ds*bs, 8)
+}
+
+// EffectiveScale returns the combined physical pixel scale (DisplayScale * BackingScale).
+func (manager *Manager) EffectiveScale() float32 {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.effectiveScaleLocked()
+}
+
+func (manager *Manager) SetCaretDue(due time.Time) {
+	manager.mu.Lock()
+	manager.caretDue = due
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) caretDueTime() time.Time {
+	manager.mu.RLock()
+	due := manager.caretDue
+	manager.mu.RUnlock()
+	return due
+}
+
+func (manager *Manager) ClipboardHandlers() (func() (string, error), func(string) error) {
+	manager.mu.RLock()
+	read, write := manager.clipboardRead, manager.clipboardWrite
+	manager.mu.RUnlock()
+	return read, write
+}
