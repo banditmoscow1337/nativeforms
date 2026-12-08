@@ -40,8 +40,9 @@ type App struct {
 	wakeFD   int
 	autoQuit bool // legacy Window.Run
 	runErr   error
-	trayMu   sync.Mutex
-	tray     *TrayOptions
+	trayMu    sync.Mutex
+	tray      *TrayOptions
+	trayHost  *linuxTray
 }
 
 var appMu sync.Mutex
@@ -52,7 +53,36 @@ func (a *App) SetTray(options TrayOptions) error {
 	if a == nil {
 		return fmt.Errorf("linux: nil app")
 	}
-	return platform.Unsupported("linux", platform.FeatureTray)
+	copied := options
+	copied.Menu = append([]ui.MenuItem(nil), options.Menu...)
+	a.trayMu.Lock()
+	host := a.trayHost
+	a.trayMu.Unlock()
+	if host != nil {
+		host.update(copied)
+		a.trayMu.Lock()
+		a.tray = &copied
+		a.trayMu.Unlock()
+		return nil
+	}
+	newHost, err := startLinuxTray(a, copied)
+	if err != nil {
+		return err
+	}
+	a.trayMu.Lock()
+	if a.trayHost != nil {
+		old := a.trayHost
+		a.trayHost = newHost
+		a.tray = &copied
+		a.trayMu.Unlock()
+		old.close()
+	} else {
+		a.trayHost = newHost
+		a.tray = &copied
+		a.trayMu.Unlock()
+	}
+	a.wake()
+	return nil
 }
 
 func (a *App) RemoveTray() {
@@ -60,8 +90,13 @@ func (a *App) RemoveTray() {
 		return
 	}
 	a.trayMu.Lock()
+	host := a.trayHost
+	a.trayHost = nil
 	a.tray = nil
 	a.trayMu.Unlock()
+	if host != nil {
+		host.close()
+	}
 	a.wake()
 }
 
@@ -165,6 +200,7 @@ func (a *App) Run() error {
 	a.running.Store(true)
 	a.queue.SetWake(a.wake)
 	defer func() {
+		a.RemoveTray()
 		a.queue.SetWake(nil)
 		a.queue.Quit()
 		for _, w := range a.windows {
@@ -231,8 +267,10 @@ func (a *App) Run() error {
 		if a.runErr != nil {
 			return a.runErr
 		}
-		// Native Linux tray icon is not active; do not keep an invisible zombie process alive.
-		if a.autoQuit && len(a.windows) == 0 {
+		a.trayMu.Lock()
+		hasTray := a.trayHost != nil
+		a.trayMu.Unlock()
+		if a.autoQuit && len(a.windows) == 0 && !hasTray {
 			break
 		}
 		if a.queue.Drain() {

@@ -272,6 +272,9 @@ func (w *Window) Open() error {
 	}
 	w.renderer = selection.Backend
 	w.fallbackReason = selection.FallbackReason()
+	if w.app != 0 {
+		w.app.Send(selector("activateIgnoringOtherApps:"), true)
+	}
 	w.window.Send(selector("makeKeyAndOrderFront:"), objc.ID(0))
 	w.lastFrame = time.Now()
 	if w.options.Scale > 0 && w.options.Scale <= 8 {
@@ -347,6 +350,9 @@ func (w *Window) setVisible(visible bool) {
 		}
 		w.geomValid = false
 		if visible {
+			if w.app != 0 {
+				w.app.Send(selector("activateIgnoringOtherApps:"), true)
+			}
 			w.window.Send(selector("makeKeyAndOrderFront:"), objc.ID(0))
 			w.manager.InvalidatePaint()
 		} else {

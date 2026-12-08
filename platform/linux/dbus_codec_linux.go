@@ -118,6 +118,13 @@ func (w *dbWriter) value(sig string, v any) {
 			w.err = fmt.Errorf("dbus: invalid array signature %q", sig)
 			return
 		}
+		if sig == "ay" {
+			if raw, ok := v.([]byte); ok {
+				w.word(uint32(len(raw)))
+				w.data = append(w.data, raw...)
+				return
+			}
+		}
 		items, ok := v.([]any)
 		if !ok {
 			w.err = fmt.Errorf("dbus: expected []any for %q, got %T", sig, v)

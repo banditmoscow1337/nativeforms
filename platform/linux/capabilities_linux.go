@@ -13,7 +13,7 @@ func X11Capabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
 		Clipboard: true, MultipleWindows: true, DragDrop: true,
-		Tray: false, Frameless: true,
+		Tray: true, Frameless: true,
 	}
 }
 
@@ -21,7 +21,7 @@ func WaylandCapabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
 		Clipboard: true, MultipleWindows: true, DragDrop: true, Wayland: true,
-		Tray: false, Frameless: true,
+		Tray: true, Frameless: true,
 	}
 }
 

@@ -31,6 +31,32 @@ func windowProc(hwnd, msg, wp, lp uintptr) (result uintptr) {
 		}
 	}
 	if w == nil || (w.hwnd.Load() != 0 && w.hwnd.Load() != hwnd) {
+		trayAppsMu.RLock()
+		trayApp := trayAppsByHandle[hwnd]
+		trayAppsMu.RUnlock()
+		if trayApp != nil {
+			switch uint32(msg) {
+			case wmAppWake:
+				trayApp.wakePending.Store(false)
+				return 0
+			case wmTrayCallback:
+				switch uint32(lp) {
+				case wmLeftUp:
+					trayApp.invokeTrayClick()
+				case wmRightUp:
+					trayApp.showTrayMenu(hwnd)
+				}
+				if trayApp.queue.Drain() {
+					call(win.postQuit, 0)
+				}
+				return 0
+			case wmDestroy:
+				trayAppsMu.Lock()
+				delete(trayAppsByHandle, hwnd)
+				trayAppsMu.Unlock()
+				return 0
+			}
+		}
 		return call(win.defProc, hwnd, msg, wp, lp)
 	}
 	defer func() {

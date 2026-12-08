@@ -138,18 +138,29 @@ func TestAppPostMultipleWindowsAndEmptyLoop(t *testing.T) {
 	}
 }
 
-func TestLinuxTrayCapabilitiesAndSetTrayUnsupported(t *testing.T) {
-	if X11Capabilities().Tray {
-		t.Fatal("X11Capabilities().Tray = true, want false")
+func TestLinuxTrayCapabilitiesAndEncoding(t *testing.T) {
+	if !X11Capabilities().Tray {
+		t.Fatal("X11Capabilities().Tray = false, want true")
 	}
-	if WaylandCapabilities().Tray {
-		t.Fatal("WaylandCapabilities().Tray = true, want false")
+	if !WaylandCapabilities().Tray {
+		t.Fatal("WaylandCapabilities().Tray = false, want true")
 	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/nativeforms-test-bus")
 	a := NewApp()
 	if err := a.SetTray(TrayOptions{Title: "demo"}); !errors.Is(err, platform.ErrUnsupported) {
-		t.Fatalf("SetTray() error = %v, want platform.ErrUnsupported", err)
+		t.Fatalf("SetTray() without session bus error = %v, want platform.ErrUnsupported", err)
 	}
 	if _, ok := a.Tray(); ok {
-		t.Fatal("Tray() reported active tray after unsupported SetTray")
+		t.Fatal("Tray() reported active tray after failed SetTray")
+	}
+	layout := buildDBusMenuLayout([]ui.MenuItem{
+		{Label: "WARP", Checked: true},
+		{Separator: true},
+		{Label: "Quit"},
+	}, 0)
+	var w dbWriter
+	w.value(layout.sig, layout.value)
+	if w.err != nil {
+		t.Fatalf("buildDBusMenuLayout marshal failed: %v", w.err)
 	}
 }

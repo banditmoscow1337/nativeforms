@@ -1,4 +1,6 @@
 github.com/banditmoscow1337/minivk v1.2.0 h1:na+SeP5qrtP04cPig43rV27f09XKMa7mJcPIbzchfmE=
 github.com/banditmoscow1337/minivk v1.2.0/go.mod h1:+8eVXkA0Kgo/kicOrLHPIwSF8V/vkchVVcxmG6cRfcc=
+github.com/banditmoscow1337/nativeforms v0.7.0 h1:ADr5wpP/KL3/+NC8nYVUHhwBnLQ3vngdo86U1aOBfMg=
+github.com/banditmoscow1337/nativeforms v0.7.0/go.mod h1:ACdJnDjZl6FkjbzHXrJ4i0/c5mMbvpElpXhCU6yZNkE=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=

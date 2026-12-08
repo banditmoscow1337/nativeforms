@@ -26,11 +26,12 @@ type App struct {
 	threadID    atomic.Uint32
 	autoQuit    bool // legacy Window.Run
 	runErr      error
-	trayMu      sync.Mutex
-	tray        *TrayOptions
-	trayAdded   bool
-	trayHWND    uintptr
-	trayIcon    uintptr
+	trayMu       sync.Mutex
+	tray         *TrayOptions
+	trayAdded    bool
+	trayHWND     uintptr
+	trayHostHWND uintptr
+	trayIcon     uintptr
 
 	// Heap-allocated Win32 message & tray structs so stack moves never
 	// invalidate pointers passed to Win32 syscalls.
@@ -41,7 +42,11 @@ type App struct {
 	iconBMI    bitmapInfo
 }
 
-var appMu sync.Mutex
+var (
+	appMu            sync.Mutex
+	trayAppsMu       sync.RWMutex
+	trayAppsByHandle = make(map[uintptr]*App)
+)
 
 func NewApp() *App { return &App{} }
 
@@ -218,6 +223,7 @@ func (a *App) showTrayMenu(hwnd uintptr) {
 	}
 	cmd := int(call(win.trackPopupMenu, menu, tpmRightButton|tpmBottomAlign|tpmNonotify|tpmReturnCmd,
 		uintptr(a.trayCursor.X), uintptr(a.trayCursor.Y), 0, hwnd, 0))
+	call(win.postMessage, hwnd, 0, 0, 0)
 	keep(a)
 	if cmd > 0 && cmd <= len(items) {
 		selected := items[cmd-1]
@@ -285,6 +291,52 @@ func (a *App) destroyCustomTrayIcon() {
 	}
 }
 
+func (a *App) ensureTrayHostHWND() uintptr {
+	if a.trayHostHWND != 0 {
+		return a.trayHostHWND
+	}
+	if win.createWindow == 0 || len(className) == 0 {
+		return 0
+	}
+	title, err := wide("nativeFormsTrayHost")
+	if err != nil {
+		return 0
+	}
+	hInstance := call(win.getModuleHandle, 0)
+	hwnd, _, _ := syscall.SyscallN(
+		win.createWindow,
+		0,
+		uintptr(unsafe.Pointer(&className[0])),
+		uintptr(unsafe.Pointer(&title[0])),
+		0,
+		0, 0, 0, 0,
+		0, 0, hInstance, 0,
+	)
+	keep(className, title)
+	if hwnd == 0 {
+		return 0
+	}
+	trayAppsMu.Lock()
+	trayAppsByHandle[hwnd] = a
+	trayAppsMu.Unlock()
+	a.trayHostHWND = hwnd
+	return hwnd
+}
+
+func (a *App) destroyTrayHostHWND() {
+	hwnd := a.trayHostHWND
+	if hwnd == 0 {
+		return
+	}
+	a.trayHostHWND = 0
+	trayAppsMu.Lock()
+	delete(trayAppsByHandle, hwnd)
+	trayAppsMu.Unlock()
+	if win.destroyWindow != 0 {
+		call(win.destroyWindow, hwnd)
+	}
+}
+
 func (a *App) syncTray() {
 	if win.shellNotifyIcon == 0 {
 		return
@@ -307,11 +359,13 @@ func (a *App) syncTray() {
 		a.destroyCustomTrayIcon()
 		return
 	}
-	var hwnd uintptr
-	for _, w := range a.windows {
-		if h := w.hwnd.Load(); h != 0 {
-			hwnd = h
-			break
+	hwnd := a.ensureTrayHostHWND()
+	if hwnd == 0 {
+		for _, w := range a.windows {
+			if h := w.hwnd.Load(); h != 0 {
+				hwnd = h
+				break
+			}
 		}
 	}
 	if hwnd == 0 {
@@ -373,6 +427,11 @@ func (a *App) wake() {
 			}
 		}
 	}
+	if h := a.trayHostHWND; h != 0 {
+		if call(win.postMessage, h, wmAppWake, 0, 0) != 0 {
+			return
+		}
+	}
 	if tid := a.threadID.Load(); tid != 0 {
 		call(win.postThreadMessage, uintptr(tid), wmAppWake, 0, 0)
 	}
@@ -407,6 +466,7 @@ func (a *App) Run() error {
 	defer func() {
 		a.RemoveTray()
 		a.syncTray()
+		a.destroyTrayHostHWND()
 		a.queue.SetWake(nil)
 		a.queue.Quit()
 		for len(a.windows) > 0 {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,10 +30,15 @@ type dbIncoming struct {
 	message dbMessage
 	err     error
 }
+type dbHeaderField struct {
+	key   byte
+	value dbValue
+}
 type dbConn struct {
 	conn     net.Conn
 	incoming chan dbIncoming
 	done     chan struct{}
+	writeMu  sync.Mutex
 	serial   uint32
 	name     string
 	signal   func(dbMessage)
@@ -143,7 +149,7 @@ func (b *dbConn) close() {
 		}
 	}
 }
-func (b *dbConn) send(dest, path, iface, method string, args []dbValue, noReply bool) (uint32, error) {
+func (b *dbConn) sendPacket(kind, flags byte, fields []dbHeaderField, args []dbValue) (uint32, error) {
 	body := dbWriter{}
 	sig := ""
 	for _, a := range args {
@@ -154,15 +160,8 @@ func (b *dbConn) send(dest, path, iface, method string, args []dbValue, noReply 
 		return 0, body.err
 	}
 	header := dbWriter{data: make([]byte, 16)}
-	fields := []struct {
-		key   byte
-		value dbValue
-	}{{1, dbValue{"o", path}}, {2, dbValue{"s", iface}}, {3, dbValue{"s", method}}, {6, dbValue{"s", dest}}}
 	if sig != "" {
-		fields = append(fields, struct {
-			key   byte
-			value dbValue
-		}{8, dbValue{"g", sig}})
+		fields = append(fields, dbHeaderField{8, dbValue{"g", sig}})
 	}
 	for _, f := range fields {
 		header.align(8)
@@ -174,17 +173,18 @@ func (b *dbConn) send(dest, path, iface, method string, args []dbValue, noReply 
 	}
 	fieldsLen := len(header.data) - 16
 	header.align(8)
+
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	b.serial++
 	if b.serial == 0 {
 		b.serial++
 	}
+	serial := b.serial
 	h := header.data
-	h[0], h[1], h[3] = 'l', 1, 1
-	if noReply {
-		h[2] = 1
-	}
+	h[0], h[1], h[2], h[3] = 'l', kind, flags, 1
 	le.PutUint32(h[4:], uint32(len(body.data)))
-	le.PutUint32(h[8:], b.serial)
+	le.PutUint32(h[8:], serial)
 	le.PutUint32(h[12:], uint32(fieldsLen))
 	packet := append(h, body.data...)
 	_ = b.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
@@ -198,7 +198,52 @@ func (b *dbConn) send(dest, path, iface, method string, args []dbValue, noReply 
 		}
 		packet = packet[n:]
 	}
-	return b.serial, nil
+	return serial, nil
+}
+func (b *dbConn) send(dest, path, iface, method string, args []dbValue, noReply bool) (uint32, error) {
+	fields := []dbHeaderField{
+		{1, dbValue{"o", path}},
+		{2, dbValue{"s", iface}},
+		{3, dbValue{"s", method}},
+		{6, dbValue{"s", dest}},
+	}
+	var flags byte
+	if noReply {
+		flags = 1
+	}
+	return b.sendPacket(1, flags, fields, args)
+}
+func (b *dbConn) sendReply(dest string, replySerial uint32, args []dbValue) error {
+	fields := []dbHeaderField{{5, dbValue{"u", replySerial}}}
+	if dest != "" {
+		fields = append(fields, dbHeaderField{6, dbValue{"s", dest}})
+	}
+	_, err := b.sendPacket(2, 0, fields, args)
+	return err
+}
+func (b *dbConn) sendError(dest string, replySerial uint32, errName, errMsg string) error {
+	fields := []dbHeaderField{
+		{4, dbValue{"s", errName}},
+		{5, dbValue{"u", replySerial}},
+	}
+	if dest != "" {
+		fields = append(fields, dbHeaderField{6, dbValue{"s", dest}})
+	}
+	var args []dbValue
+	if errMsg != "" {
+		args = []dbValue{{"s", errMsg}}
+	}
+	_, err := b.sendPacket(3, 0, fields, args)
+	return err
+}
+func (b *dbConn) sendSignal(path, iface, member string, args []dbValue) error {
+	fields := []dbHeaderField{
+		{1, dbValue{"o", path}},
+		{2, dbValue{"s", iface}},
+		{3, dbValue{"s", member}},
+	}
+	_, err := b.sendPacket(4, 0, fields, args)
+	return err
 }
 func (b *dbConn) call(dest, path, iface, method string, args []dbValue, pump func() error, timeout time.Duration) ([]any, error) {
 	serial, err := b.send(dest, path, iface, method, args, false)

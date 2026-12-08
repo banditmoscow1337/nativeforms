@@ -748,6 +748,9 @@ func (w *Window) setVisible(visible bool) {
 		if h := w.hwnd.Load(); h != 0 {
 			if visible {
 				call(win.showWindow, h, swShow)
+				if win.setForegroundWindow != 0 {
+					call(win.setForegroundWindow, h)
+				}
 				w.dibValid = false
 				w.manager.InvalidatePaint()
 				w.invalidate()

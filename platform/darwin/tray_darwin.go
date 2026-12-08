@@ -103,20 +103,18 @@ func (a *App) applyTrayOnMain(options TrayOptions) {
 	button := a.statusItem.Send(selector("button"))
 	if button != 0 {
 		button.Send(selector("setTitle:"), nsString(title))
-		if options.Tooltip != "" {
-			button.Send(selector("setToolTip:"), nsString(options.Tooltip))
-		}
+		button.Send(selector("setToolTip:"), nsString(options.Tooltip))
 		if options.Icon != nil {
 			if img := makeNSImage(options.Icon); img != 0 {
 				button.Send(selector("setImage:"), img)
 				img.Send(selRelease)
 			}
+		} else {
+			button.Send(selector("setImage:"), objc.ID(0))
 		}
 	} else {
 		a.statusItem.Send(selector("setTitle:"), nsString(title))
-		if options.Tooltip != "" {
-			a.statusItem.Send(selector("setToolTip:"), nsString(options.Tooltip))
-		}
+		a.statusItem.Send(selector("setToolTip:"), nsString(options.Tooltip))
 	}
 
 	actions := make(map[int]func(), len(options.Menu)+1)

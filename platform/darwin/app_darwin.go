@@ -167,7 +167,15 @@ func (a *App) Run() error {
 	pool := msgSend0(clsNSAutoreleasePool, selNew)
 	defer msgSend0(pool, selDrain)
 	app := &application{app: class("NSApplication").Send(selector("sharedApplication")), windows: make(map[objc.ID]*Window), owner: a}
-	app.app.Send(selector("setActivationPolicy:"), 0)
+	a.trayMu.Lock()
+	initialTray := a.pendingTray
+	a.trayMu.Unlock()
+	if initialTray != nil && len(a.windows) == 0 {
+		// Tray-only startup runs as a menu-bar accessory app without a Dock icon.
+		app.app.Send(selector("setActivationPolicy:"), 1)
+	} else {
+		app.app.Send(selector("setActivationPolicy:"), 0)
+	}
 	activeApplication = app
 	a.running.Store(true)
 	// Pre-allocate and retain a single immutable wake NSEvent so background
@@ -202,9 +210,6 @@ func (a *App) Run() error {
 		}
 		activeApplication = nil
 	}()
-	a.trayMu.Lock()
-	initialTray := a.pendingTray
-	a.trayMu.Unlock()
 	if initialTray != nil {
 		a.applyTrayOnMain(*initialTray)
 	}
@@ -214,7 +219,9 @@ func (a *App) Run() error {
 		}
 	}
 	app.app.Send(selector("finishLaunching"))
-	app.app.Send(selector("activateIgnoringOtherApps:"), true)
+	if len(a.windows) > 0 {
+		app.app.Send(selector("activateIgnoringOtherApps:"), true)
+	}
 	mode := nsString("kCFRunLoopDefaultMode")
 	for !a.queue.Drain() {
 		if a.autoQuit && len(app.windows) == 0 && a.statusItem == 0 {
