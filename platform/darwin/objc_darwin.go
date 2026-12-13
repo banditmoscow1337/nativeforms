@@ -52,6 +52,7 @@ var (
 	selRelease           objc.SEL
 	selRetain            objc.SEL
 	selIsVisible         objc.SEL
+	selIsMiniaturized    objc.SEL
 	selIsKeyWindow       objc.SEL
 	selBounds            objc.SEL
 	selConvertToBacking  objc.SEL
@@ -265,6 +266,7 @@ func loadAppKit() error {
 		selRelease = selector("release")
 		selRetain = selector("retain")
 		selIsVisible = selector("isVisible")
+		selIsMiniaturized = selector("isMiniaturized")
 		selIsKeyWindow = selector("isKeyWindow")
 		selBounds = selector("bounds")
 		selConvertToBacking = selector("convertRectToBacking:")

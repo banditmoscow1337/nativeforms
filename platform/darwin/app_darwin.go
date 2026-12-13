@@ -237,6 +237,16 @@ func (a *App) Run() error {
 	return nil
 }
 
+func (w *Window) canRender() bool {
+	return w != nil && !w.closing.Load() && w.geomValid &&
+		w.cachedBoundsW > 0 && w.cachedBoundsH > 0 &&
+		w.cachedPixelW > 0 && w.cachedPixelH > 0
+}
+
+func shouldPollImmediately(w *Window) bool {
+	return w.canRender() && w.width > 0 && w.height > 0 && w.manager != nil && w.manager.NeedsFrame()
+}
+
 func (a *application) step(mode objc.ID) error {
 	a.owner.wakePending.Store(false)
 	seconds := 1.0
@@ -246,10 +256,11 @@ func (a *application) step(mode objc.ID) error {
 			continue
 		}
 		w.manager.ProcessPending()
+		if !msgSendBool0(w.window, selIsVisible) || msgSendBool0(w.window, selIsMiniaturized) {
+			w.geomValid = false
+			continue
+		}
 		if !w.geomValid || w.cachedBoundsW <= 0 || w.cachedBoundsH <= 0 {
-			if !msgSendBool0(w.window, selIsVisible) {
-				continue
-			}
 			key := msgSendBool0(w.window, selIsKeyWindow)
 			if w.wasKey && !key {
 				w.cancelMarked()
@@ -268,6 +279,9 @@ func (a *application) step(mode objc.ID) error {
 			w.cachedPixelH = int(math.Round(backing.Size.H))
 			w.cachedScale = scale
 			w.geomValid = w.cachedBoundsW > 0 && w.cachedBoundsH > 0 && w.cachedPixelW > 0 && w.cachedPixelH > 0
+		}
+		if !w.canRender() {
+			continue
 		}
 		w.syncInputFocus()
 		scale := w.cachedScale
@@ -291,7 +305,7 @@ func (a *application) step(mode objc.ID) error {
 	}
 	for _, w := range a.windows {
 		w.manager.ProcessPending()
-		if w.width > 0 && w.height > 0 && w.manager.NeedsFrame() {
+		if shouldPollImmediately(w) {
 			seconds = 0
 			break
 		}

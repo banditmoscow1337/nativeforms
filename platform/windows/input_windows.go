@@ -196,6 +196,9 @@ func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		w.finishInput(hwnd)
 		return 0
 	case wmCaptureChanged:
+		if !w.hasCapture {
+			return 0
+		}
 		w.hasCapture = false
 		w.inEvent = true
 		w.manager.CancelPointerCapture()
