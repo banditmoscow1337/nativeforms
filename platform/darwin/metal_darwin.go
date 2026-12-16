@@ -234,7 +234,7 @@ func newMetalBackend(view objc.ID) (backend render.Backend, err error) {
 	b.layer.Send(selector("setFramebufferOnly:"), true)
 	b.layer.Send(selector("setOpaque:"), true)
 	if objc.Send[bool](b.layer, selector("respondsToSelector:"), selector("setMaximumDrawableCount:")) {
-		b.layer.Send(selector("setMaximumDrawableCount:"), uint64(2))
+		b.layer.Send(selector("setMaximumDrawableCount:"), uint64(metalInFlight))
 	}
 	if objc.Send[bool](b.layer, selector("respondsToSelector:"), selector("setAllowsNextDrawableTimeout:")) {
 		b.layer.Send(selector("setAllowsNextDrawableTimeout:"), true)

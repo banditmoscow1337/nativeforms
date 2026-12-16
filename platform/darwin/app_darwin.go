@@ -293,7 +293,10 @@ func (a *application) step(mode objc.ID) error {
 		renderScale := min(scale*uiScale, 8)
 		if width > 0 && height > 0 && pixelWidth > 0 && pixelHeight > 0 &&
 			(w.manager.NeedsFrame() || width != w.width || height != w.height || pixelWidth != w.pixelWidth || pixelHeight != w.pixelHeight) {
-			if err := w.paint(width, height, pixelWidth, pixelHeight, renderScale); err != nil {
+			paintPool := msgSend0(clsNSAutoreleasePool, selNew)
+			err := w.paint(width, height, pixelWidth, pixelHeight, renderScale)
+			msgSend0(paintPool, selDrain)
+			if err != nil {
 				return err
 			}
 		}

@@ -267,6 +267,12 @@ func (b *metalBackend) RenderAtScale(frame ui.Frame, _ *image.RGBA, scale float3
 	}
 	b.stats.Batches = drawCalls
 	msgSend0(encoder, selEndEncoding)
+	// Release the drawable texture from the reusable render pass descriptor
+	// immediately so it does not pin the CAMetalDrawable across frames.
+	msgSend1(b.colorAttachment, selSetTexture, 0)
+	if b.samples > 1 {
+		msgSend1(b.colorAttachment, selSetResolveTex, 0)
+	}
 	msgSend1(command, selPresentDrawable, uintptr(drawable))
 	slot.command = msgSend0(command, selRetain)
 	msgSend0(command, selCommit)

@@ -25,7 +25,7 @@ const (
 	metalBlendOneMinusA  = 5
 	metalAtlasSize       = 2048
 	metalTextureBudget   = 4 << 20
-	metalInFlight        = 2
+	metalInFlight        = 3
 	metalMultisampleType = 4
 	metalRenderTarget    = 4
 	metalStoragePrivate  = 2
