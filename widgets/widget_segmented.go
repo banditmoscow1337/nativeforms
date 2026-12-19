@@ -109,10 +109,8 @@ func (sc *SegmentedControl) Paint(canvas *core.Canvas) {
 		color := canvas.Theme().Text
 		if !sc.Enabled() {
 			color = canvas.Theme().MutedText
-		} else if selected && !canvas.Theme().IsLight() {
-			color = core.RGBA(15, 18, 24, 255)
-		} else if selected && canvas.Theme().IsLight() {
-			color = core.RGBA(255, 255, 255, 255)
+		} else if selected {
+			color = contrastTextOnColor(canvas.Theme().Accent)
 		}
 		if opt.Icon == nil {
 			canvas.Text(opt.Label, segRect.Inset(core.Symmetric(6, 0)), canvas.Theme().FontSize, core.TextCenter, color)

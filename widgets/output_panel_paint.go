@@ -111,28 +111,54 @@ func (p *OutputPanel) Arrange(r core.Rect) {
 	}
 }
 
-func (p *OutputPanel) StepSmoothScroll(dt float64) bool {
-	if !p.smoothScrolling {
-		return false
-	}
+func (p *OutputPanel) applyTouchScroll(dx, dy float32) (bool, bool) {
+	p.smoothScrolling = false
+	maxX := p.maxScrollX()
 	maxY := p.maxScrollY()
-	p.targetScrollY = core.ClampFloat32(p.targetScrollY, 0, maxY)
-	dy := p.targetScrollY - p.scrollY
-	if absFloat32(dy) <= 0.35 {
-		p.scrollY = p.targetScrollY
-		p.smoothScrolling = false
-		p.scrollX = core.ClampFloat32(p.scrollX, 0, p.maxScrollX())
+	beforeX, beforeY := p.scrollX, p.scrollY
+	p.scrollX = core.ClampFloat32(p.scrollX+dx, 0, maxX)
+	p.scrollY = core.ClampFloat32(p.scrollY+dy, 0, maxY)
+	p.targetScrollY = p.scrollY
+	if p.scrollY != beforeY {
+		p.syncListOffsetFromScrollY()
+	}
+	if p.scrollX != beforeX || p.scrollY != beforeY {
 		p.InvalidatePaint()
-		return false
+		return p.scrollX != beforeX, p.scrollY != beforeY
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
+	return false, false
+}
+
+func (p *OutputPanel) StepSmoothScroll(dt float64) bool {
+	animating := false
+	maxY := p.maxScrollY()
+	maxX := p.maxScrollX()
+	if p.smoothScrolling {
+		p.targetScrollY = core.ClampFloat32(p.targetScrollY, 0, maxY)
+		dy := p.targetScrollY - p.scrollY
+		if absFloat32(dy) <= 0.35 {
+			p.scrollY = p.targetScrollY
+			p.smoothScrolling = false
+			p.scrollX = core.ClampFloat32(p.scrollX, 0, maxX)
+			p.syncListOffsetFromScrollY()
+			p.InvalidatePaint()
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
+			p.scrollY = core.ClampFloat32(p.scrollY+dy*alpha, 0, maxY)
+			p.scrollX = core.ClampFloat32(p.scrollX, 0, maxX)
+			p.syncListOffsetFromScrollY()
+			p.InvalidatePaint()
+			animating = true
+		}
 	}
-	alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
-	p.scrollY = core.ClampFloat32(p.scrollY+dy*alpha, 0, maxY)
-	p.scrollX = core.ClampFloat32(p.scrollX, 0, p.maxScrollX())
-	p.InvalidatePaint()
-	return true
+	touchAnim, dirty := p.touch.Step(dt, maxX > 0.5, maxY > 0.5, p.applyTouchScroll)
+	if dirty {
+		p.InvalidatePaint()
+	}
+	return animating || touchAnim
 }
 
 func (p *OutputPanel) colX(lineText string, col int, spec font.Spec) float32 {
@@ -255,18 +281,25 @@ func (p *OutputPanel) Paint(c *core.Canvas) {
 	}
 	c.PopClip()
 
-	// Draw vertical scrollbar
-	track, thumb := p.scrollbarThumbRect()
-	if !track.Empty() {
-		c.Rect(track, c.Theme().PanelAlt)
-		c.Line(core.Vec2{X: track.X, Y: track.Y}, core.Vec2{X: track.X, Y: track.Y + track.H}, 1, c.Theme().Border)
-		thumbColor := c.Theme().Border
-		if p.scrollDrag {
-			thumbColor = c.Theme().Accent
-		} else if p.scrollHover {
-			thumbColor = c.Theme().ControlHover
+	// Draw scrollbar (thin auto-hiding indicator in touch mode; permanent track on desktop)
+	if p.touch.TouchMode() {
+		totalH := float32(p.displayLineCount()) * h
+		maxX := p.maxScrollX()
+		contentW := view.W + maxX
+		p.touch.PaintScrollbars(c, p.Bounds(), p.scrollX, contentW, p.scrollY, totalH)
+	} else {
+		track, thumb := p.scrollbarThumbRect()
+		if !track.Empty() {
+			c.Rect(track, c.Theme().PanelAlt)
+			c.Line(core.Vec2{X: track.X, Y: track.Y}, core.Vec2{X: track.X, Y: track.Y + track.H}, 1, c.Theme().Border)
+			thumbColor := c.Theme().Border
+			if p.scrollDrag {
+				thumbColor = c.Theme().Accent
+			} else if p.scrollHover {
+				thumbColor = c.Theme().ControlHover
+			}
+			c.RoundedRect(thumb, 3, thumbColor)
 		}
-		c.RoundedRect(thumb, 3, thumbColor)
 	}
 
 	if p.Focused() {
@@ -347,6 +380,7 @@ func (p *OutputPanel) ScrollToEnd() {
 		p.List.ScrollTo(n - 1)
 	}
 	p.smoothScrolling = false
+	p.touch.Cancel()
 	p.scrollY = p.maxScrollY()
 	p.targetScrollY = p.scrollY
 	p.InvalidatePaint()
@@ -363,6 +397,7 @@ func (p *OutputPanel) Clear() {
 	p.scrollY = 0
 	p.targetScrollY = 0
 	p.smoothScrolling = false
+	p.touch.Cancel()
 	p.List.SelectedID = ""
 	p.List.Offset = 0
 	p.List.ModelChanged()

@@ -258,6 +258,10 @@ func (e *CodeEditor) Paint(c *core.Canvas) {
 	}
 	c.PopClip()
 
+	if startTop, startBottom, endTop, endBottom, ok := e.selectionHandlePoints(); ok {
+		paintSelectionHandles(c, startTop, startBottom, endTop, endBottom)
+	}
+
 	// 6. Gutter rendering: breakpoints, debug arrow, error/warning badges, and line numbers
 	spec := e.fontSpec()
 	atlasOnly := c.Fonts() == nil && !font.HasTextShaper()
@@ -292,6 +296,12 @@ func (e *CodeEditor) Paint(c *core.Canvas) {
 }
 
 func (e *CodeEditor) paintScrollbar(c *core.Canvas, view core.Rect, maxX float32) {
+	if e.touch.TouchMode() {
+		totalH := float32(max(1, e.Document.LineCount())) * e.rowHeight()
+		totalW := view.W + maxX
+		e.touch.PaintScrollbars(c, e.Bounds(), e.scrollX, totalW, e.scrollY, totalH)
+		return
+	}
 	track, thumb := e.scrollbarThumbRect()
 	if track.Empty() {
 		return
@@ -389,4 +399,33 @@ func (e *CodeEditor) paintCodeLineWithStyles(c *core.Canvas, layout codeLineLayo
 		c.TextStyled(e.preedit, core.Rect{X: left, Y: y, W: width + 2, H: h}, e.fontSpec(), core.TextLeft, c.Theme().Text)
 		c.Line(core.Vec2{X: left, Y: y + h - 2}, core.Vec2{X: left + width, Y: y + h - 2}, 1, c.Theme().Accent)
 	}
+}
+
+func (e *CodeEditor) pointAtOffset(at int) core.Vec2 {
+	line, _ := e.Document.LineAtOffset(at)
+	start, end, _ := e.Document.LineRange(line)
+	text := e.sliceLine(line, start, end, true)
+	layout, _ := e.cachedLayoutAndStyles(text, line, start, end)
+	view := e.contentRect()
+	h := e.rowHeight()
+	return core.Vec2{
+		X: view.X - e.scrollX + layout.xAt(max(0, at-start)),
+		Y: view.Y + float32(line)*h - e.scrollY,
+	}
+}
+
+func (e *CodeEditor) selectionHandlePoints() (startTop, startBottom, endTop, endBottom core.Vec2, ok bool) {
+	if !e.touchSelection || !e.Focused() || e.Document == nil {
+		return core.Vec2{}, core.Vec2{}, core.Vec2{}, core.Vec2{}, false
+	}
+	a, b := e.selection()
+	if a >= b {
+		return core.Vec2{}, core.Vec2{}, core.Vec2{}, core.Vec2{}, false
+	}
+	h := e.rowHeight()
+	startTop = e.pointAtOffset(a)
+	endTop = e.pointAtOffset(b)
+	startBottom = core.Vec2{X: startTop.X, Y: startTop.Y + h}
+	endBottom = core.Vec2{X: endTop.X, Y: endTop.Y + h}
+	return startTop, startBottom, endTop, endBottom, true
 }

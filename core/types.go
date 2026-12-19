@@ -327,6 +327,8 @@ type Theme struct {
 	FontSize       float32
 	ControlHeight  float32
 	CornerRadius   float32
+	Padding        float32
+	Mobile         bool
 }
 
 func DefaultTheme() Theme {
@@ -373,6 +375,33 @@ func LightTheme() Theme {
 		FontSize:       18,
 		ControlHeight:  44,
 	}
+}
+
+// MobileTheme returns a dark touch-friendly theme preset with larger control
+// height (48 dp), rounded corners, and generous padding.
+func MobileTheme() Theme {
+	t := DefaultTheme()
+	t.ControlHeight = 48
+	t.CornerRadius = 10
+	t.Padding = 14
+	t.Mobile = true
+	return t
+}
+
+// MobileLightTheme returns a light touch-friendly theme preset with larger
+// control height (48 dp), rounded corners, and generous padding.
+func MobileLightTheme() Theme {
+	t := LightTheme()
+	t.ControlHeight = 48
+	t.CornerRadius = 10
+	t.Padding = 14
+	t.Mobile = true
+	return t
+}
+
+// IsMobile reports whether the theme uses mobile touch sizing and layouts.
+func (t Theme) IsMobile() bool {
+	return t.Mobile
 }
 
 func (t Theme) IsLight() bool {

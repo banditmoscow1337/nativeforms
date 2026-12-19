@@ -18,14 +18,14 @@ type TrayOptions = platform.TrayOptions
 
 // App owns the Win32 message queue, independent of its windows.
 type App struct {
-	queue       platform.AppQueue
-	windows     []*Window // UI goroutine only after Run begins
-	running     atomic.Bool
-	started     atomic.Bool
-	wakePending atomic.Bool
-	threadID    atomic.Uint32
-	autoQuit    bool // legacy Window.Run
-	runErr      error
+	queue        platform.AppQueue
+	windows      []*Window // UI goroutine only after Run begins
+	running      atomic.Bool
+	started      atomic.Bool
+	wakePending  atomic.Bool
+	threadID     atomic.Uint32
+	autoQuit     bool // legacy Window.Run
+	runErr       error
 	trayMu       sync.Mutex
 	tray         *TrayOptions
 	trayAdded    bool

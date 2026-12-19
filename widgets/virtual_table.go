@@ -31,7 +31,10 @@ type VirtualTable struct {
 	OnSelect                             func(string)
 	targetY, targetX                     float32
 	smoothScrolling                      bool
+	touch                                touchScrollController
 }
+
+var _ core.TouchInterceptor = (*VirtualTable)(nil)
 
 // NewVirtualTable creates a [VirtualTable] backed by model.
 func NewVirtualTable(model TableModel) *VirtualTable {
@@ -59,6 +62,32 @@ func (v *VirtualTable) dimensions() (int, int, float32, float32, float32) {
 	return rows, cols, h, header, width
 }
 
+func (v *VirtualTable) maxScroll() (maxX, maxY float32) {
+	rows, cols, h, header, w := v.dimensions()
+	maxY = core.MaxFloat32(0, float32(rows)*h-core.MaxFloat32(0, v.Bounds().H-header))
+	maxX = core.MaxFloat32(0, float32(cols)*w-v.Bounds().W)
+	return maxX, maxY
+}
+
+func (v *VirtualTable) applyTouchScroll(dx, dy float32) (bool, bool) {
+	v.smoothScrolling = false
+	maxX, maxY := v.maxScroll()
+	beforeX, beforeY := v.OffsetX, v.Offset
+	v.OffsetX = core.ClampFloat32(v.OffsetX+dx, 0, maxX)
+	v.Offset = core.ClampFloat32(v.Offset+dy, 0, maxY)
+	v.targetX, v.targetY = v.OffsetX, v.Offset
+	if v.OffsetX != beforeX || v.Offset != beforeY {
+		v.InvalidatePaint()
+		return v.OffsetX != beforeX, v.Offset != beforeY
+	}
+	return false, false
+}
+
+func (v *VirtualTable) InterceptTouch(event core.Event) bool {
+	maxX, maxY := v.maxScroll()
+	return v.touch.InterceptTouch(v, v.Manager(), event, maxX > 0.5, maxY > 0.5, v.applyTouchScroll)
+}
+
 func (v *VirtualTable) Measure(c core.Constraints) core.Vec2 {
 	rows, cols, h, header, w := v.dimensions()
 	return core.MeasureWithState(&v.State, core.Vec2{X: core.MinFloat32(640, float32(cols)*w), Y: core.MinFloat32(480, float32(rows)*h+header)}, c)
@@ -80,33 +109,36 @@ func (v *VirtualTable) Arrange(r core.Rect) {
 }
 
 func (v *VirtualTable) StepSmoothScroll(dt float64) bool {
-	if !v.smoothScrolling {
-		return false
-	}
-	rows, cols, h, header, w := v.dimensions()
-	maxY := core.MaxFloat32(0, float32(rows)*h-core.MaxFloat32(0, v.Bounds().H-header))
-	maxX := core.MaxFloat32(0, float32(cols)*w-v.Bounds().W)
-	v.targetY = core.ClampFloat32(v.targetY, 0, maxY)
-	v.targetX = core.ClampFloat32(v.targetX, 0, maxX)
-	dx := v.targetX - v.OffsetX
-	dy := v.targetY - v.Offset
-	if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
-		changed := v.OffsetX != v.targetX || v.Offset != v.targetY
-		v.OffsetX, v.Offset = v.targetX, v.targetY
-		v.smoothScrolling = false
-		if changed {
+	animating := false
+	maxX, maxY := v.maxScroll()
+	if v.smoothScrolling {
+		v.targetY = core.ClampFloat32(v.targetY, 0, maxY)
+		v.targetX = core.ClampFloat32(v.targetX, 0, maxX)
+		dx := v.targetX - v.OffsetX
+		dy := v.targetY - v.Offset
+		if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
+			changed := v.OffsetX != v.targetX || v.Offset != v.targetY
+			v.OffsetX, v.Offset = v.targetX, v.targetY
+			v.smoothScrolling = false
+			if changed {
+				v.InvalidatePaint()
+			}
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
+			v.OffsetX = core.ClampFloat32(v.OffsetX+dx*alpha, 0, maxX)
+			v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
 			v.InvalidatePaint()
+			animating = true
 		}
-		return false
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
+	touchAnim, dirty := v.touch.Step(dt, maxX > 0.5, maxY > 0.5, v.applyTouchScroll)
+	if dirty {
+		v.InvalidatePaint()
 	}
-	alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
-	v.OffsetX = core.ClampFloat32(v.OffsetX+dx*alpha, 0, maxX)
-	v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
-	v.InvalidatePaint()
-	return true
+	return animating || touchAnim
 }
 
 // ModelChanged refreshes the table after rows, columns, or cell values change.
@@ -141,13 +173,18 @@ func (v *VirtualTable) Paint(c *core.Canvas) {
 			core.PaintIconLabel(c, icon, v.Model.Cell(i, col), cell.Inset(core.Symmetric(8, 0)), hasIcons, c.Theme().Text, 1)
 		}
 	}
+	v.touch.PaintScrollbars(c, bodyRect, v.OffsetX, float32(cols)*w, v.Offset, float32(rows)*h)
 	c.PopClip()
-	c.RoundedRect(core.Rect{X: v.Bounds().X, Y: v.Bounds().Y, W: v.Bounds().W, H: header}, radius, c.Theme().Header)
+	headerRect := core.Rect{X: v.Bounds().X, Y: v.Bounds().Y, W: v.Bounds().W, H: header}
+	c.RoundedRect(headerRect, radius, c.Theme().Header)
+	c.PushClip(headerRect)
 	for col := firstCol; col < lastCol; col++ {
 		r := core.Rect{X: v.Bounds().X + float32(col)*w - v.OffsetX, Y: v.Bounds().Y, W: w, H: header}
 		c.Text(v.Model.Header(col), r.Inset(core.Symmetric(8, 0)), c.Theme().FontSize, core.TextLeft, c.Theme().Text)
 		c.Border(core.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, 1, c.Theme().Border)
 	}
+	c.PopClip()
+	c.Line(core.Vec2{X: headerRect.X, Y: headerRect.Y + headerRect.H - 0.5}, core.Vec2{X: headerRect.X + headerRect.W, Y: headerRect.Y + headerRect.H - 0.5}, 1, c.Theme().Border)
 	if v.Focused() {
 		c.RoundedBorder(v.Bounds(), radius, 1, c.Theme().Accent)
 	}
@@ -158,6 +195,10 @@ func (v *VirtualTable) SetSelected(id string) {
 }
 
 func (v *VirtualTable) Handle(e core.Event) bool {
+	maxX, maxY := v.maxScroll()
+	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, maxX > 0.5, maxY > 0.5, v.applyTouchScroll); consumed || suppressTap {
+		return true
+	}
 	rows, cols, h, header, w := v.dimensions()
 	switch e.Type {
 	case core.PointerDown:
@@ -188,6 +229,7 @@ func (v *VirtualTable) Handle(e core.Event) bool {
 			}
 		}
 	case core.PointerScroll:
+		v.touch.Cancel()
 		beforeX, beforeY := v.OffsetX, v.Offset
 		maxY := core.MaxFloat32(0, float32(rows)*h-core.MaxFloat32(0, v.Bounds().H-header))
 		maxX := core.MaxFloat32(0, float32(cols)*w-v.Bounds().W)
@@ -222,6 +264,7 @@ func (v *VirtualTable) Handle(e core.Event) bool {
 			})
 			v.SetSelected(v.Model.ID(i))
 			v.smoothScrolling = false
+			v.touch.Cancel()
 			v.Offset = core.ClampFloat32(v.Offset, 0, core.MaxFloat32(0, float32(rows)*h-core.MaxFloat32(0, v.Bounds().H-header)))
 			v.Offset = scrollRowIntoView(v.Offset, float32(i)*h, h, v.Bounds().H-header)
 			v.Arrange(v.Bounds())

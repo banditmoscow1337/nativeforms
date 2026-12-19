@@ -126,6 +126,7 @@ type CodeEditor struct {
 	scrollDrag                   bool
 	scrollDragOffset             float32
 	scrollHover                  bool
+	touch                        touchScrollController
 	visibleMaxLineW              float32
 	desiredX                     float32
 	retainX                      bool
@@ -137,6 +138,9 @@ type CodeEditor struct {
 	lastPoint                    core.Vec2
 	clicks                       int
 	completionPopup              core.PopupID
+	touchSelection               bool
+	dragHandle                   uint8
+	selectionPopup               core.PopupID
 
 	scratchDisplay   []rune
 	scratchOffsets   []int
@@ -251,6 +255,7 @@ func (e *CodeEditor) SetDocument(document *editor.Document) {
 	e.scrollTargetX, e.scrollTargetY = 0, 0
 	e.smoothScrolling = false
 	e.scrollDrag = false
+	e.touch.Cancel()
 	e.visibleMaxLineW = 0
 	e.debugLine = -1
 	e.pendingCenterLine = -1

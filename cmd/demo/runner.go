@@ -1,11 +1,9 @@
+//go:build !android
+
 package main
 
 import (
 	"fmt"
-	"github.com/banditmoscow1337/nativeforms/platform"
-	"github.com/banditmoscow1337/nativeforms/platform/desktop"
-	"github.com/banditmoscow1337/nativeforms/render"
-	"github.com/banditmoscow1337/nativeforms/software"
 	"image"
 	"image/png"
 	"os"
@@ -14,6 +12,11 @@ import (
 	"runtime/debug"
 	"sync/atomic"
 	"time"
+
+	"github.com/banditmoscow1337/nativeforms/platform"
+	"github.com/banditmoscow1337/nativeforms/platform/desktop"
+	"github.com/banditmoscow1337/nativeforms/render"
+	"github.com/banditmoscow1337/nativeforms/software"
 
 	"github.com/banditmoscow1337/nativeforms/core"
 )

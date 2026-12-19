@@ -32,6 +32,7 @@ func NewSlider(text string, minimum, maximum, value, step float32, onChange func
 	slider.Init(slider)
 	slider.SetFocusable(true)
 	slider.SetMinimumSize(core.Vec2{X: 360})
+	slider.SetMinHitSize(core.Vec2{X: 44, Y: 44})
 	slider.setValue(value, false)
 	return slider
 }
@@ -128,8 +129,8 @@ func (slider *Slider) Paint(canvas *core.Canvas) {
 	background := canvas.Theme().Control
 	border := canvas.Theme().Border
 	textColor := canvas.Theme().Text
-	valueColor := canvas.Theme().AccentHover
-	fillColor := canvas.Theme().Accent
+	valueColor := readableAccentOn(canvas.Theme().AccentHover, background, textColor)
+	fillColor := readableAccentOn(canvas.Theme().Accent, canvas.Theme().Panel, textColor)
 	if !slider.Enabled() {
 		background = canvas.Theme().Disabled
 		textColor = canvas.Theme().MutedText
@@ -138,6 +139,7 @@ func (slider *Slider) Paint(canvas *core.Canvas) {
 	} else if slider.Hovered() || slider.Focused() {
 		background = canvas.Theme().ControlHover
 		border = canvas.Theme().Accent
+		valueColor = readableAccentOn(canvas.Theme().AccentHover, background, textColor)
 	}
 	radius := slider.EffectiveCornerRadius(canvas.Theme())
 	if !slider.Frameless() {
@@ -195,7 +197,7 @@ func (slider *Slider) Handle(event core.Event) bool {
 	}
 	switch event.Type {
 	case core.PointerDown:
-		if event.Button == core.MouseLeft && slider.Bounds().Contains(event.X, event.Y) {
+		if event.Button == core.MouseLeft && slider.HitContains(event.X, event.Y) {
 			slider.updateFromPointer(event.X)
 			return true
 		}

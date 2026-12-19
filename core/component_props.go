@@ -193,7 +193,21 @@ func (state *State) SetFlexShrink(shrink float32) {
 	state.InvalidateLayout()
 }
 
-func (state *State) SetMargin(margin Insets)             { state.margin = margin; state.InvalidateLayout() }
+func (state *State) SetMargin(margin Insets) { state.margin = margin; state.InvalidateLayout() }
+
+// SetHitPadding expands the component's pointer hit-test region beyond its visual Bounds.
+func (state *State) SetHitPadding(padding Insets) { state.hitPadding = clampInsets(padding) }
+
+// HitPadding returns the extra pointer hit-test padding around Bounds.
+func (state *State) HitPadding() Insets { return state.hitPadding }
+
+// SetMinHitSize enforces a minimum pointer hit-test size (e.g., 44x44 dp on touch) centered on Bounds.
+func (state *State) SetMinHitSize(size Vec2) {
+	state.minHitSize = Vec2{X: MaxFloat32(0, size.X), Y: MaxFloat32(0, size.Y)}
+}
+
+// MinHitSize returns the minimum pointer hit-test size enforced by HitBounds.
+func (state *State) MinHitSize() Vec2                    { return state.minHitSize }
 func (state *State) SetOffset(offset Vec2)               { state.offset = offset; state.InvalidateLayout() }
 func (state *State) SetAnchor(anchor Anchor)             { state.anchor = anchor; state.InvalidateLayout() }
 func (state *State) SetPreferredSize(size Vec2)          { state.preferred = size; state.InvalidateLayout() }
@@ -202,6 +216,41 @@ func (state *State) SetMaximumSize(size Vec2)            { state.maximum = size;
 func (state *State) SetEventHandler(fn func(Event) bool) { state.onEvent = fn }
 func (state *State) SetTooltip(text string)              { state.tooltip = text }
 func (state *State) Tooltip() string                     { return state.tooltip }
+
+// HitBounds returns the effective pointer hit-test rectangle, expanding Bounds
+// by HitPadding and symmetrically enforcing MinHitSize (e.g., 44x44 dp on touch).
+func (state *State) HitBounds() Rect {
+	r := state.rect
+	if r.Empty() {
+		return r
+	}
+	if state.hitPadding != (Insets{}) {
+		r.X -= state.hitPadding.Left
+		r.Y -= state.hitPadding.Top
+		r.W += state.hitPadding.Left + state.hitPadding.Right
+		r.H += state.hitPadding.Top + state.hitPadding.Bottom
+	}
+	if state.minHitSize.X > 0 && r.W < state.minHitSize.X {
+		extra := (state.minHitSize.X - r.W) * 0.5
+		r.X -= extra
+		r.W = state.minHitSize.X
+	}
+	if state.minHitSize.Y > 0 && r.H < state.minHitSize.Y {
+		extra := (state.minHitSize.Y - r.H) * 0.5
+		r.Y -= extra
+		r.H = state.minHitSize.Y
+	}
+	return r
+}
+
+// HitContains reports whether (x, y) lies inside the component's HitBounds.
+func (state *State) HitContains(x, y float32) bool {
+	return state.HitBounds().Contains(x, y)
+}
+
+func (state *State) hasHitExpansion() bool {
+	return state.hitPadding != (Insets{}) || state.minHitSize.X > 0 || state.minHitSize.Y > 0
+}
 
 func (state *State) InvalidateLayout() {
 	if state.manager != nil {

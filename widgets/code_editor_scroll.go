@@ -184,6 +184,7 @@ func (e *CodeEditor) ScrollToLine(line int) {
 	nextY := core.ClampFloat32(float32(line)*e.rowHeight(), 0, e.maxScrollY())
 	e.scrollTargetY = nextY
 	e.smoothScrolling = false
+	e.touch.Cancel()
 	if e.scrollY != nextY {
 		e.scrollY = nextY
 		e.visibleMaxLineW = 0
@@ -212,6 +213,7 @@ func (e *CodeEditor) CenterOnLine(line int) {
 	nextY := core.ClampFloat32(targetY, 0, e.maxScrollY())
 	e.scrollTargetY = nextY
 	e.smoothScrolling = false
+	e.touch.Cancel()
 	if e.scrollY != nextY {
 		e.scrollY = nextY
 		e.visibleMaxLineW = 0
@@ -222,35 +224,59 @@ func (e *CodeEditor) CenterOnLine(line int) {
 	}
 }
 
-func (e *CodeEditor) StepSmoothScroll(dt float64) bool {
-	if !e.smoothScrolling {
-		return false
+func (e *CodeEditor) applyTouchScroll(dx, dy float32) (bool, bool) {
+	e.smoothScrolling = false
+	maxX := e.maxScrollX()
+	maxY := e.maxScrollY()
+	beforeX, beforeY := e.scrollX, e.scrollY
+	e.scrollX = core.ClampFloat32(e.scrollX+dx, 0, maxX)
+	e.scrollY = core.ClampFloat32(e.scrollY+dy, 0, maxY)
+	e.scrollTargetX, e.scrollTargetY = e.scrollX, e.scrollY
+	if e.scrollY != beforeY {
+		e.visibleMaxLineW = 0
 	}
+	if e.scrollX != beforeX || e.scrollY != beforeY {
+		e.caretRectValid = false
+		e.InvalidatePaint()
+		return e.scrollX != beforeX, e.scrollY != beforeY
+	}
+	return false, false
+}
+
+func (e *CodeEditor) StepSmoothScroll(dt float64) bool {
+	animating := false
 	maxY := e.maxScrollY()
 	maxX := e.maxScrollX()
-	e.scrollTargetY = core.ClampFloat32(e.scrollTargetY, 0, maxY)
-	e.scrollTargetX = core.ClampFloat32(e.scrollTargetX, 0, maxX)
-	dx := e.scrollTargetX - e.scrollX
-	dy := e.scrollTargetY - e.scrollY
-	if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
-		changed := e.scrollX != e.scrollTargetX || e.scrollY != e.scrollTargetY
-		e.scrollX = e.scrollTargetX
-		e.scrollY = e.scrollTargetY
-		e.smoothScrolling = false
-		if changed {
+	if e.smoothScrolling {
+		e.scrollTargetY = core.ClampFloat32(e.scrollTargetY, 0, maxY)
+		e.scrollTargetX = core.ClampFloat32(e.scrollTargetX, 0, maxX)
+		dx := e.scrollTargetX - e.scrollX
+		dy := e.scrollTargetY - e.scrollY
+		if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
+			changed := e.scrollX != e.scrollTargetX || e.scrollY != e.scrollTargetY
+			e.scrollX = e.scrollTargetX
+			e.scrollY = e.scrollTargetY
+			e.smoothScrolling = false
+			if changed {
+				e.caretRectValid = false
+				e.InvalidatePaint()
+			}
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := float32(1.0 - math.Exp(-dt*28.0))
+			alpha = core.ClampFloat32(alpha, 0.18, 0.85)
+			e.scrollX = core.ClampFloat32(e.scrollX+dx*alpha, 0, maxX)
+			e.scrollY = core.ClampFloat32(e.scrollY+dy*alpha, 0, maxY)
 			e.caretRectValid = false
 			e.InvalidatePaint()
+			animating = true
 		}
-		return false
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
+	touchAnim, dirty := e.touch.Step(dt, maxX > 0.5, maxY > 0.5, e.applyTouchScroll)
+	if dirty {
+		e.InvalidatePaint()
 	}
-	alpha := float32(1.0 - math.Exp(-dt*28.0))
-	alpha = core.ClampFloat32(alpha, 0.18, 0.85)
-	e.scrollX = core.ClampFloat32(e.scrollX+dx*alpha, 0, maxX)
-	e.scrollY = core.ClampFloat32(e.scrollY+dy*alpha, 0, maxY)
-	e.caretRectValid = false
-	e.InvalidatePaint()
-	return true
+	return animating || touchAnim
 }

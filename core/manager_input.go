@@ -2,6 +2,11 @@ package core
 
 import "time"
 
+const (
+	longPressDuration = 450 * time.Millisecond
+	touchSlopDP       = float32(8)
+)
+
 func (manager *Manager) HandleEvent(event Event) bool {
 	manager.ProcessPending()
 	manager.mu.RLock()
@@ -23,7 +28,7 @@ func (manager *Manager) HandleEvent(event Event) bool {
 	if !handled && unhandled != nil {
 		handled = unhandled(event)
 	}
-	if visible && interactive && root != nil && (event.Type == PointerDown || event.Type == PointerUp) {
+	if visible && interactive && root != nil && (event.Type == PointerDown || event.Type == PointerUp || event.Type == PointerCancel) {
 		manager.InvalidatePaint()
 	}
 	return handled || (visible && interactive && root != nil && consumeUnhandled)
@@ -44,8 +49,14 @@ func (manager *Manager) SetGameNavigation(enabled bool) {
 func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigation bool) bool {
 	switch event.Type {
 	case PointerMove:
+		manager.checkLongPressSlop(event)
+		if event.PointerKind == PointerTouch && manager.captured != nil {
+			if interceptTouchAncestors(manager.captured, event) {
+				return true
+			}
+		}
 		target, blocked := manager.popupHit(event.X, event.Y)
-		manager.setHovered(target)
+		manager.setHoveredFor(target, event.PointerKind)
 		if manager.captured != nil {
 			target = manager.captured
 		}
@@ -59,12 +70,22 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 			manager.ClosePopup(top.id)
 			target, blocked = manager.popupHit(event.X, event.Y)
 		}
-		manager.setHovered(target)
+		manager.setHoveredFor(target, event.PointerKind)
 		if target == nil {
-			if !blocked {
+			manager.cancelLongPress()
+			if blocked {
+				if modal := manager.topModal(); modal != nil && modal.dismissOnScrim {
+					manager.ClosePopup(modal.id)
+				}
+			} else {
 				manager.SetFocus(nil)
 			}
 			return blocked
+		}
+		if event.PointerKind == PointerTouch {
+			if interceptTouchAncestors(target, event) {
+				return true
+			}
 		}
 		if manager.unfocusedPopupFor(target) == nil {
 			if target.UIState().Focusable() {
@@ -76,8 +97,14 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		manager.captured = target
 		manager.capturedButton = event.Button
 		target.UIState().pressed = event.Button == MouseLeft
+		if event.PointerKind == PointerTouch {
+			manager.armLongPress(target, event)
+		} else {
+			manager.cancelLongPress()
+		}
 		return dispatchEvent(target, event)
 	case PointerUp:
+		manager.cancelLongPress()
 		if manager.captured != nil && event.Button != manager.capturedButton {
 			return dispatchEvent(manager.captured, event)
 		}
@@ -87,11 +114,39 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 			target, blocked = manager.popupHit(event.X, event.Y)
 		}
 		handled := dispatchEvent(target, event)
+		if event.PointerKind == PointerTouch && target != nil {
+			interceptTouchAncestors(target, event)
+		}
 		if manager.captured != nil {
 			manager.captured.UIState().pressed = false
 		}
 		manager.captured = nil
+		if event.PointerKind == PointerTouch {
+			manager.setHoveredFor(nil, PointerTouch)
+		}
 		return handled || blocked
+	case PointerCancel:
+		manager.cancelLongPress()
+		if event.PointerKind == PointerTouch {
+			manager.setHoveredFor(nil, PointerTouch)
+		}
+		target := manager.captured
+		if target == nil {
+			return false
+		}
+		target.UIState().pressed = false
+		manager.captured = nil
+		handled := dispatchEvent(target, event)
+		if event.PointerKind == PointerTouch {
+			interceptTouchAncestors(target, event)
+		}
+		return handled
+	case LongPress:
+		target := manager.captured
+		if target == nil {
+			target, _ = manager.popupHit(event.X, event.Y)
+		}
+		return dispatchEvent(target, event)
 	case PointerScroll:
 		target, blocked := manager.popupHit(event.X, event.Y)
 		if target == nil {
@@ -101,7 +156,7 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 	case TextInput, CompositionStart, CompositionUpdate, CompositionEnd:
 		return dispatchEvent(manager.focused, event)
 	case KeyDown, KeyUp:
-		if event.Type == KeyDown && event.Key == KeyEscape {
+		if event.Type == KeyDown && (event.Key == KeyEscape || event.Key == KeyBack) {
 			if client, ok := manager.textInputClient(); ok && client.TextInputComposing() && dispatchEvent(manager.focused, event) {
 				return true
 			}
@@ -109,9 +164,14 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		if event.Type == KeyDown && manager.popupKey(event) {
 			return true
 		}
-		if event.Type == KeyDown && event.Key == KeyEscape {
+		if event.Type == KeyDown && (event.Key == KeyEscape || event.Key == KeyBack) {
 			if top := manager.topInteractivePopup(); top != nil {
 				return manager.ClosePopup(top.id)
+			}
+		}
+		if event.Type == KeyDown && event.Key == KeyBack {
+			if dispatchBack(root) {
+				return true
 			}
 		}
 		for target := manager.focused; target != nil; target = target.UIState().parent {
@@ -158,19 +218,45 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 }
 
 func hitTest(component Component, x, y float32) Component {
+	return hitTestMode(component, x, y, true)
+}
+
+func hitTestMode(component Component, x, y float32, allowHitPad bool) Component {
 	if component == nil {
 		return nil
 	}
 	state := component.UIState()
-	if !state.Visible() || !state.Enabled() || !state.rect.Contains(x, y) {
+	if !state.Visible() || !state.Enabled() {
 		return nil
 	}
-	for index := len(state.children) - 1; index >= 0; index-- {
-		if target := hitTest(state.children[index], x, y); target != nil {
-			return target
+	if state.clip && !state.rect.Contains(x, y) {
+		if allowHitPad && state.hasHitExpansion() && state.HitBounds().Contains(x, y) {
+			return component
+		}
+		return nil
+	}
+	inRect := state.rect.Contains(x, y)
+	if inRect || !state.clip {
+		for index := len(state.children) - 1; index >= 0; index-- {
+			if target := hitTestMode(state.children[index], x, y, false); target != nil {
+				return target
+			}
+		}
+		if allowHitPad {
+			for index := len(state.children) - 1; index >= 0; index-- {
+				if target := hitTestMode(state.children[index], x, y, true); target != nil {
+					return target
+				}
+			}
 		}
 	}
-	return component
+	if inRect {
+		return component
+	}
+	if allowHitPad && state.hasHitExpansion() && state.HitBounds().Contains(x, y) {
+		return component
+	}
+	return nil
 }
 
 func dispatchEvent(target Component, event Event) bool {
@@ -179,6 +265,35 @@ func dispatchEvent(target Component, event Event) bool {
 			return true
 		}
 		target = target.UIState().parent
+	}
+	return false
+}
+
+// BackHandler is optionally implemented by visible, enabled components (such as
+// slide-over drawers or navigation stacks) that participate in universal Back
+// navigation (KeyBack) regardless of keyboard focus.
+type BackHandler interface {
+	HandleBack() bool
+}
+
+// dispatchBack walks the visible, enabled component tree in reverse paint order
+// (topmost child first, post-order) so foreground overlays such as an open
+// Drawer close before underlying navigation stacks pop.
+func dispatchBack(component Component) bool {
+	if component == nil {
+		return false
+	}
+	state := component.UIState()
+	if !state.Visible() || !state.Enabled() {
+		return false
+	}
+	for i := len(state.children) - 1; i >= 0; i-- {
+		if dispatchBack(state.children[i]) {
+			return true
+		}
+	}
+	if handler, ok := component.(BackHandler); ok && handler.HandleBack() {
+		return true
 	}
 	return false
 }
@@ -216,6 +331,13 @@ func dispatchScroll(target Component, event Event) bool {
 }
 
 func (manager *Manager) setHovered(component Component) {
+	manager.setHoveredFor(component, PointerMouse)
+}
+
+func (manager *Manager) setHoveredFor(component Component, kind PointerKind) {
+	if kind == PointerTouch {
+		component = nil
+	}
 	if SameComponent(manager.hovered, component) {
 		return
 	}
@@ -234,6 +356,87 @@ func (manager *Manager) setHovered(component Component) {
 		}
 	}
 	manager.InvalidatePaint()
+}
+
+func (manager *Manager) armLongPress(target Component, event Event) {
+	manager.mu.Lock()
+	manager.longPressTarget = target
+	manager.longPressPos = Vec2{X: event.X, Y: event.Y}
+	manager.longPressID = event.PointerID
+	manager.longPressKind = event.PointerKind
+	manager.longPressDue = manager.Now().Add(longPressDuration)
+	wake := manager.wake
+	manager.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+func (manager *Manager) cancelLongPress() {
+	manager.mu.Lock()
+	manager.longPressTarget = nil
+	manager.longPressDue = time.Time{}
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) checkLongPressSlop(event Event) {
+	manager.mu.Lock()
+	if manager.longPressTarget == nil || event.PointerID != manager.longPressID {
+		manager.mu.Unlock()
+		return
+	}
+	dx := event.X - manager.longPressPos.X
+	dy := event.Y - manager.longPressPos.Y
+	if dx*dx+dy*dy > touchSlopDP*touchSlopDP {
+		manager.longPressTarget = nil
+		manager.longPressDue = time.Time{}
+	}
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) fireLongPressIfDue(now time.Time) {
+	manager.mu.Lock()
+	if manager.longPressTarget == nil || manager.longPressDue.IsZero() || now.Before(manager.longPressDue) {
+		manager.mu.Unlock()
+		return
+	}
+	target := manager.longPressTarget
+	pos := manager.longPressPos
+	id := manager.longPressID
+	kind := manager.longPressKind
+	manager.longPressTarget = nil
+	manager.longPressDue = time.Time{}
+	unhandled := manager.unhandled
+	manager.mu.Unlock()
+
+	if manager.captured == nil || !SameComponent(manager.captured, target) {
+		return
+	}
+	evt := Event{
+		Type:        LongPress,
+		X:           pos.X,
+		Y:           pos.Y,
+		PointerKind: kind,
+		PointerID:   id,
+	}
+	handled := dispatchEvent(target, evt)
+	if !handled && unhandled != nil {
+		unhandled(evt)
+	}
+	manager.InvalidatePaint()
+}
+
+func (manager *Manager) scrollFocusedIntoView(component Component) {
+	if component == nil {
+		return
+	}
+	for ancestor := component.UIState().parent; ancestor != nil; ancestor = ancestor.UIState().parent {
+		if scroll, ok := ancestor.(Scrollable); ok {
+			scroll.ScrollIntoView(component)
+		} else if scroll, ok := ancestor.(interface{ ScrollIntoView(Component) bool }); ok {
+			scroll.ScrollIntoView(component)
+		}
+	}
 }
 
 // Focus assigns keyboard and text input focus to component (or clears focus if nil).
@@ -256,6 +459,7 @@ func (manager *Manager) SetFocus(component Component) {
 		manager.InvalidatePaint()
 		return
 	}
+	_, wasText := manager.focused.(TextInputClient)
 	if manager.focused != nil {
 		manager.focused.UIState().focused = false
 		manager.focused.Handle(Event{Type: FocusLost})
@@ -263,17 +467,17 @@ func (manager *Manager) SetFocus(component Component) {
 	manager.focused = component
 	if component != nil {
 		component.UIState().focused = true
-		for ancestor := component.UIState().parent; ancestor != nil; ancestor = ancestor.UIState().parent {
-			if scroll, ok := ancestor.(Scrollable); ok {
-				scroll.ScrollIntoView(component)
-			}
-		}
+		manager.scrollFocusedIntoView(component)
 	}
 	manager.closeUnfocusedPopupsOutside(component)
 	manager.SetCaretDue(time.Time{})
-	if client, ok := manager.textInputClient(); ok {
+	client, isText := manager.textInputClient()
+	if isText {
 		client.ResetCaretBlink()
 		manager.SetCaretDue(manager.Now().Add(500 * time.Millisecond))
+	}
+	if wasText != isText {
+		manager.notifyTextInputFocus(isText)
 	}
 	manager.InvalidatePaint()
 }
@@ -342,6 +546,8 @@ func (manager *Manager) clearInteractionLocked() Component {
 	manager.hovered = nil
 	manager.captured = nil
 	manager.caretDue = time.Time{}
+	manager.longPressTarget = nil
+	manager.longPressDue = time.Time{}
 	return blurred
 }
 
@@ -400,10 +606,48 @@ func (manager *Manager) HoveredTextInput() bool {
 	return ok
 }
 
+// TouchInterceptor is optionally implemented by scrollable containers that
+// observe touch streams over descendants and may claim pointer capture once
+// movement exceeds touch slop along an active scroll axis.
+type TouchInterceptor interface {
+	InterceptTouch(event Event) bool
+}
+
+func interceptTouchAncestors(target Component, event Event) bool {
+	if target == nil {
+		return false
+	}
+	for ancestor := target.UIState().parent; ancestor != nil; ancestor = ancestor.UIState().parent {
+		if !ancestor.UIState().Enabled() {
+			continue
+		}
+		if interceptor, ok := ancestor.(TouchInterceptor); ok {
+			if interceptor.InterceptTouch(event) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (manager *Manager) CancelPointerCapture() {
+	manager.cancelLongPress()
 	if manager.captured != nil {
 		manager.captured.UIState().pressed = false
 		manager.captured = nil
 		manager.InvalidatePaint()
 	}
+}
+
+// CapturePointer transfers pointer capture to component, releasing any
+// previously captured component via CancelPointerCapture first.
+func (manager *Manager) CapturePointer(component Component, button MouseButton) {
+	manager.CancelPointerCapture()
+	if component == nil {
+		return
+	}
+	manager.captured = component
+	manager.capturedButton = button
+	component.UIState().pressed = button == MouseLeft
+	manager.InvalidatePaint()
 }

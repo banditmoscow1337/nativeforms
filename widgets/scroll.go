@@ -17,6 +17,7 @@ type ScrollPanel struct {
 	dragStart, dragOffset float32
 	targetX, targetY      float32
 	smoothScrolling       bool
+	touch                 touchScrollController
 
 	cachedLayoutGen   uint64
 	cachedViewW       float32
@@ -25,6 +26,8 @@ type ScrollPanel struct {
 	cachedVert        bool
 	cachedContentSize core.Vec2
 }
+
+var _ core.TouchInterceptor = (*ScrollPanel)(nil)
 
 func (p *ScrollPanel) EstimateCommandCount() (int, bool) { return 512, false }
 
@@ -97,7 +100,7 @@ func (p *ScrollPanel) Arrange(r core.Rect) {
 	size := p.contentSize(r)
 	p.width, p.height = size.X, size.Y
 	maxX := core.MaxFloat32(0, size.X-r.W)
-	maxY := core.MaxFloat32(0, size.Y-r.H)
+	maxY := core.MaxFloat32(0, size.Y-r.H+p.imeBottomOverlap(r))
 	p.OffsetX = core.ClampFloat32(p.OffsetX, 0, maxX)
 	p.Offset = core.ClampFloat32(p.Offset, 0, maxY)
 	if !p.smoothScrolling {
@@ -123,7 +126,7 @@ func shiftComponentRects(c core.Component, dx, dy float32) {
 func (p *ScrollPanel) applyScrollStep(dx, dy float32) core.Vec2 {
 	beforeX, beforeY := p.OffsetX, p.Offset
 	p.OffsetX = core.ClampFloat32(p.OffsetX+dx, 0, core.MaxFloat32(0, p.width-p.Bounds().W))
-	p.Offset = core.ClampFloat32(p.Offset+dy, 0, core.MaxFloat32(0, p.height-p.Bounds().H))
+	p.Offset = core.ClampFloat32(p.Offset+dy, 0, core.MaxFloat32(0, p.height-p.Bounds().H+p.imeBottomOverlap(p.Bounds())))
 	if beforeX != p.OffsetX || beforeY != p.Offset {
 		if p.Content != nil && p.width > 0 && p.height > 0 {
 			if _, isVirtual := p.Content.(*VirtualStack); isVirtual {
@@ -139,53 +142,111 @@ func (p *ScrollPanel) applyScrollStep(dx, dy float32) core.Vec2 {
 	return core.Vec2{X: dx - (p.OffsetX - beforeX), Y: dy - (p.Offset - beforeY)}
 }
 
-func (p *ScrollPanel) ScrollBy(dx, dy float32) core.Vec2 {
+func (p *ScrollPanel) canTouchScroll() (canX, canY bool) {
+	canX = p.Horizontal && p.width > p.Bounds().W+0.5
+	canY = p.Vertical && p.height+p.imeBottomOverlap(p.Bounds()) > p.Bounds().H+0.5
+	return canX, canY
+}
+
+func (p *ScrollPanel) applyTouchScroll(dx, dy float32) (movedX, movedY bool) {
 	p.smoothScrolling = false
+	beforeX, beforeY := p.OffsetX, p.Offset
+	p.applyScrollStep(dx, dy)
+	p.targetX, p.targetY = p.OffsetX, p.Offset
+	return p.OffsetX != beforeX, p.Offset != beforeY
+}
+
+func (p *ScrollPanel) InterceptTouch(event core.Event) bool {
+	canX, canY := p.canTouchScroll()
+	return p.touch.InterceptTouch(p, p.Manager(), event, canX, canY, p.applyTouchScroll)
+}
+
+func (p *ScrollPanel) ScrollBy(dx, dy float32) core.Vec2 {
+	if dx == 0 && dy == 0 {
+		return core.Vec2{}
+	}
+	p.smoothScrolling = false
+	p.touch.Cancel()
 	rem := p.applyScrollStep(dx, dy)
 	p.targetX, p.targetY = p.OffsetX, p.Offset
 	return rem
 }
 
 func (p *ScrollPanel) StepSmoothScroll(dt float64) bool {
-	if !p.smoothScrolling {
-		return false
+	animating := false
+	if p.smoothScrolling {
+		maxX := core.MaxFloat32(0, p.width-p.Bounds().W)
+		maxY := core.MaxFloat32(0, p.height-p.Bounds().H+p.imeBottomOverlap(p.Bounds()))
+		p.targetX = core.ClampFloat32(p.targetX, 0, maxX)
+		p.targetY = core.ClampFloat32(p.targetY, 0, maxY)
+		dx := p.targetX - p.OffsetX
+		dy := p.targetY - p.Offset
+		if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
+			p.smoothScrolling = false
+			p.applyScrollStep(dx, dy)
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
+			p.applyScrollStep(dx*alpha, dy*alpha)
+			animating = true
+		}
 	}
-	maxX := core.MaxFloat32(0, p.width-p.Bounds().W)
-	maxY := core.MaxFloat32(0, p.height-p.Bounds().H)
-	p.targetX = core.ClampFloat32(p.targetX, 0, maxX)
-	p.targetY = core.ClampFloat32(p.targetY, 0, maxY)
-	dx := p.targetX - p.OffsetX
-	dy := p.targetY - p.Offset
-	if absFloat32(dx) <= 0.35 && absFloat32(dy) <= 0.35 {
-		p.smoothScrolling = false
-		p.applyScrollStep(dx, dy)
-		return false
+	canX, canY := p.canTouchScroll()
+	touchAnim, dirty := p.touch.Step(dt, canX, canY, p.applyTouchScroll)
+	if dirty {
+		p.InvalidatePaint()
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
-	}
-	alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
-	p.applyScrollStep(dx*alpha, dy*alpha)
-	return true
+	return animating || touchAnim
 }
 
 func (p *ScrollPanel) Scroll(pixels float32) { p.ScrollBy(0, pixels) }
+
+func (p *ScrollPanel) imeBottomOverlap(bounds core.Rect) float32 {
+	mgr := p.Manager()
+	if mgr == nil {
+		return 0
+	}
+	imeBottom := mgr.IMEInsets().Bottom
+	if imeBottom <= 0 {
+		return 0
+	}
+	_, vh := mgr.ViewportSize()
+	if vh <= 0 {
+		return core.MinFloat32(bounds.H, imeBottom)
+	}
+	imeTop := float32(vh) - imeBottom
+	overlap := (bounds.Y + bounds.H) - imeTop
+	if overlap <= 0 {
+		return 0
+	}
+	return core.MinFloat32(bounds.H, overlap)
+}
 
 func (p *ScrollPanel) ScrollIntoView(target core.Component) bool {
 	if target == nil || core.SameComponent(p, target) || !core.ContainsComponent(p, target) {
 		return false
 	}
+	bounds := p.Bounds()
 	r := target.UIState().Bounds()
 	dx, dy := float32(0), float32(0)
-	if r.X < p.Bounds().X {
-		dx = r.X - p.Bounds().X
-	} else if r.X+r.W > p.Bounds().X+p.Bounds().W {
-		dx = r.X + r.W - p.Bounds().X - p.Bounds().W
+	if r.X < bounds.X {
+		dx = r.X - bounds.X
+	} else if r.X+r.W > bounds.X+bounds.W {
+		dx = r.X + r.W - bounds.X - bounds.W
 	}
-	if r.Y < p.Bounds().Y {
-		dy = r.Y - p.Bounds().Y
-	} else if r.Y+r.H > p.Bounds().Y+p.Bounds().H {
-		dy = r.Y + r.H - p.Bounds().Y - p.Bounds().H
+	visibleBottom := bounds.Y + bounds.H - p.imeBottomOverlap(bounds)
+	if visibleBottom < bounds.Y {
+		visibleBottom = bounds.Y
+	}
+	if r.Y < bounds.Y {
+		dy = r.Y - bounds.Y
+	} else if r.Y+r.H > visibleBottom {
+		dy = r.Y + r.H - visibleBottom
+	}
+	if dx == 0 && dy == 0 {
+		return false
 	}
 	beforeX, beforeY := p.OffsetX, p.Offset
 	p.ScrollBy(dx, dy)
@@ -193,6 +254,10 @@ func (p *ScrollPanel) ScrollIntoView(target core.Component) bool {
 }
 
 func (p *ScrollPanel) PaintOverlay(c *core.Canvas) {
+	if p.touch.TouchMode() {
+		p.touch.PaintScrollbars(c, p.Bounds(), p.OffsetX, p.width, p.Offset, p.height+p.imeBottomOverlap(p.Bounds()))
+		return
+	}
 	const thickness float32 = 8
 	if p.height > p.Bounds().H && p.Bounds().H > 0 {
 		fraction := p.Bounds().H / p.height
@@ -209,8 +274,13 @@ func (p *ScrollPanel) PaintOverlay(c *core.Canvas) {
 }
 
 func (p *ScrollPanel) Handle(event core.Event) bool {
+	canX, canY := p.canTouchScroll()
+	if consumed, _ := p.touch.HandleTouch(p, p.Manager(), event, canX, canY, p.applyTouchScroll); consumed {
+		return true
+	}
 	switch event.Type {
 	case core.PointerScroll:
+		p.touch.Cancel()
 		dx, dy := -event.Scroll.X*48, -event.Scroll.Y*48
 		if p.Manager() == nil {
 			remaining := p.ScrollBy(dx, dy)
@@ -231,7 +301,7 @@ func (p *ScrollPanel) Handle(event core.Event) bool {
 		p.smoothScrolling = absFloat32(p.targetX-p.OffsetX) > 0.35 || absFloat32(p.targetY-p.Offset) > 0.35
 		return true
 	case core.PointerDown:
-		if event.Button != core.MouseLeft {
+		if event.Button != core.MouseLeft || event.PointerKind == core.PointerTouch {
 			break
 		}
 		if p.height > p.Bounds().H && event.X >= p.Bounds().X+p.Bounds().W-10 {

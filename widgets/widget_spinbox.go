@@ -14,16 +14,17 @@ import (
 // mouse-wheel support.
 type SpinBox struct {
 	core.State
-	Text        string
-	Min         float32
-	Max         float32
-	Step        float32
-	Value       float32
-	Precision   int
-	Prefix      string
-	Suffix      string
-	FormatValue func(float32) string
-	OnChange    func(float32)
+	Text         string
+	Min          float32
+	Max          float32
+	Step         float32
+	Value        float32
+	Precision    int
+	Prefix       string
+	Suffix       string
+	MobileLayout bool
+	FormatValue  func(float32) string
+	OnChange     func(float32)
 
 	hoverZone    uint8
 	pressZone    uint8
@@ -170,7 +171,18 @@ func (sb *SpinBox) FormattedValue() string {
 	return sb.cachedStr
 }
 
+func (sb *SpinBox) isMobileLayout() bool {
+	return sb.MobileLayout || sb.Theme().IsMobile()
+}
+
 func (sb *SpinBox) buttonRects() (minusRect, plusRect core.Rect) {
+	if sb.isMobileLayout() {
+		btnW := core.MaxFloat32(44, core.MinFloat32(sb.Bounds().H, sb.Bounds().W*0.3))
+		btnW = core.MinFloat32(btnW, sb.Bounds().W*0.45)
+		minusRect = core.Rect{X: sb.Bounds().X, Y: sb.Bounds().Y, W: btnW, H: sb.Bounds().H}
+		plusRect = core.Rect{X: sb.Bounds().X + sb.Bounds().W - btnW, Y: sb.Bounds().Y, W: btnW, H: sb.Bounds().H}
+		return minusRect, plusRect
+	}
 	btnW := core.MinFloat32(32, core.MaxFloat32(22, sb.Bounds().H*0.8))
 	plusRect = core.Rect{X: sb.Bounds().X + sb.Bounds().W - btnW, Y: sb.Bounds().Y, W: btnW, H: sb.Bounds().H}
 	minusRect = core.Rect{X: plusRect.X - btnW, Y: sb.Bounds().Y, W: btnW, H: sb.Bounds().H}
@@ -187,6 +199,9 @@ func (sb *SpinBox) MeasureTextSize() core.Vec2 {
 	valW := sb.TextWidth(sb.FormattedValue(), spec)
 	height := core.MaxFloat32(theme.ControlHeight, theme.FontSize*1.2+14)
 	btnW := core.MinFloat32(32, core.MaxFloat32(22, height*0.8))
+	if sb.isMobileLayout() {
+		btnW = core.MaxFloat32(44, height)
+	}
 	return core.Vec2{X: core.MaxFloat32(120, titleW+valW+btnW*2+28), Y: height}
 }
 
@@ -205,6 +220,7 @@ func (sb *SpinBox) Paint(canvas *core.Canvas) {
 	paintControlSurface(canvas, &sb.State)
 	radius := sb.EffectiveCornerRadius(canvas.Theme())
 	minusRect, plusRect := sb.buttonRects()
+	mobile := sb.isMobileLayout()
 
 	canvas.PushClip(sb.Bounds())
 	defer canvas.PopClip()
@@ -221,12 +237,17 @@ func (sb *SpinBox) Paint(canvas *core.Canvas) {
 		} else if sb.hoverZone == 2 && sb.Hovered() {
 			canvas.RoundedRect(plusRect.Inset(core.All(2)), btnR, canvas.Theme().Selection)
 		}
-		canvas.Line(core.Vec2{X: minusRect.X, Y: sb.Bounds().Y + 4}, core.Vec2{X: minusRect.X, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
-		canvas.Line(core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + 4}, core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
+		if mobile {
+			canvas.Line(core.Vec2{X: minusRect.X + minusRect.W, Y: sb.Bounds().Y + 4}, core.Vec2{X: minusRect.X + minusRect.W, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
+			canvas.Line(core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + 4}, core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
+		} else {
+			canvas.Line(core.Vec2{X: minusRect.X, Y: sb.Bounds().Y + 4}, core.Vec2{X: minusRect.X, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
+			canvas.Line(core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + 4}, core.Vec2{X: plusRect.X, Y: sb.Bounds().Y + sb.Bounds().H - 4}, 1, canvas.Theme().Border)
+		}
 	}
 
 	textColor := canvas.Theme().Text
-	valColor := canvas.Theme().AccentHover
+	valColor := readableAccentOn(canvas.Theme().AccentHover, canvas.Theme().Control, textColor)
 	if !sb.Enabled() {
 		textColor = canvas.Theme().MutedText
 		valColor = canvas.Theme().MutedText
@@ -234,11 +255,34 @@ func (sb *SpinBox) Paint(canvas *core.Canvas) {
 	canvas.Text("−", minusRect, canvas.Theme().FontSize, core.TextCenter, textColor)
 	canvas.Text("+", plusRect, canvas.Theme().FontSize, core.TextCenter, textColor)
 
+	var contentRect core.Rect
+	if mobile {
+		left := minusRect.X + minusRect.W + 8
+		right := plusRect.X - 8
+		contentW := core.MaxFloat32(0, right-left)
+		if contentW <= 0 {
+			return
+		}
+		contentRect = core.Rect{X: left, Y: sb.Bounds().Y, W: contentW, H: sb.Bounds().H}
+		valStr := sb.FormattedValue()
+		if sb.Text == "" {
+			canvas.Text(valStr, contentRect, canvas.Theme().FontSize, core.TextCenter, valColor)
+			return
+		}
+		valW := sb.TextWidth(valStr, font.Spec{Size: canvas.Theme().FontSize}) + 8
+		titleW := core.MaxFloat32(0, contentRect.W-valW)
+		if titleW > 0 {
+			canvas.Text(sb.Text, core.Rect{X: contentRect.X, Y: contentRect.Y, W: titleW, H: contentRect.H}, canvas.Theme().FontSize, core.TextLeft, textColor)
+		}
+		canvas.Text(valStr, core.Rect{X: contentRect.X + titleW, Y: contentRect.Y, W: core.MaxFloat32(0, contentRect.W-titleW), H: contentRect.H}, canvas.Theme().FontSize, core.TextRight, valColor)
+		return
+	}
+
 	contentW := core.MaxFloat32(0, minusRect.X-sb.Bounds().X-20)
 	if contentW <= 0 {
 		return
 	}
-	contentRect := core.Rect{X: sb.Bounds().X + 10, Y: sb.Bounds().Y, W: contentW, H: sb.Bounds().H}
+	contentRect = core.Rect{X: sb.Bounds().X + 10, Y: sb.Bounds().Y, W: contentW, H: sb.Bounds().H}
 	valStr := sb.FormattedValue()
 	if sb.Text == "" {
 		canvas.Text(valStr, contentRect, canvas.Theme().FontSize, core.TextRight, valColor)

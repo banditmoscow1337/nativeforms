@@ -10,3 +10,13 @@
 coverage.*
 .idea/
 .vscode/
+
+# Android / Gradle build artifacts
+cmd/android-demo/android/.gradle/
+cmd/android-demo/android/build/
+cmd/android-demo/android/app/build/
+cmd/android-demo/android/local.properties
+cmd/android-demo/android/app/libs/*.aar
+cmd/android-demo/android/app/libs/*.jar
+*.apk
+*.aab

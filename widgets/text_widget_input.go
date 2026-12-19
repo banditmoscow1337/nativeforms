@@ -161,11 +161,64 @@ func (f *TextField) OpenContextMenu(x, y float32) core.PopupID {
 	return f.Manager().OpenContextMenu(items, x, y)
 }
 
+func (f *TextField) closeSelectionMenu() {
+	if f.selectionPopup != 0 && f.Manager() != nil {
+		f.Manager().ClosePopup(f.selectionPopup)
+	}
+	f.selectionPopup = 0
+}
+
+func (f *TextField) openSelectionMenu() core.PopupID {
+	f.closeSelectionMenu()
+	if f.Manager() == nil || !f.Enabled() {
+		return 0
+	}
+	e := f.editor
+	a, b := e.selection()
+	hasSel := a < b
+	canCopy := !f.Password && hasSel
+	canModify := !f.ReadOnly
+	anchorFn := func() core.Rect {
+		if st, _, _, _, ok := f.selectionHandlePoints(); ok {
+			return core.Rect{X: st.X, Y: core.MaxFloat32(0, st.Y-52), W: 1, H: 1}
+		}
+		caret := f.CaretRect()
+		return core.Rect{X: caret.X, Y: core.MaxFloat32(0, caret.Y-52), W: 1, H: 1}
+	}
+	f.selectionPopup = openTextSelectionBar(f.Manager(), f, anchorFn, textSelectionActions{
+		CanCut:       canCopy && canModify,
+		CanCopy:      canCopy,
+		CanPaste:     canModify,
+		CanSelectAll: len(e.Text) > 0,
+		OnCut: func() {
+			handleEditorClipboardShortcut(f.Manager(), core.KeyX, !f.Password, !f.ReadOnly, e.Selection, func(s string) { f.insert(s) })
+			f.touchSelection = false
+		},
+		OnCopy: func() {
+			handleEditorClipboardShortcut(f.Manager(), core.KeyC, !f.Password, !f.ReadOnly, e.Selection, func(s string) { f.insert(s) })
+		},
+		OnPaste: func() {
+			handleEditorClipboardShortcut(f.Manager(), core.KeyV, !f.Password, !f.ReadOnly, e.Selection, func(s string) { f.insert(s) })
+			f.touchSelection = false
+		},
+		OnSelectAll: func() {
+			e.SelectAll()
+			f.touchSelection = true
+			f.moved()
+			f.openSelectionMenu()
+		},
+	})
+	return f.selectionPopup
+}
+
 func (f *TextField) Handle(event core.Event) bool {
 	f.syncExternal()
 	e := f.editor
 	switch event.Type {
 	case core.FocusLost:
+		f.closeSelectionMenu()
+		f.touchSelection = false
+		f.dragHandle = selectionHandleDragNone
 		e.Preedit = ""
 		f.compositionCache = nil
 		f.composing = false
@@ -173,6 +226,20 @@ func (f *TextField) Handle(event core.Event) bool {
 		if f.OnSubmit != nil {
 			f.OnSubmit(f.Text)
 		}
+		return true
+	case core.LongPress:
+		pos := f.positionAt(event.X, event.Y)
+		r := []rune(e.Text)
+		if len(r) > 0 {
+			start, end := selectedWord(r, pos)
+			e.moveRunes(r, start, false)
+			e.moveRunes(r, end, true)
+		} else {
+			e.moveRunes(r, pos, false)
+		}
+		f.touchSelection = true
+		f.moved()
+		f.openSelectionMenu()
 		return true
 	case core.PointerDown:
 		if event.Button == core.MouseRight {
@@ -190,8 +257,35 @@ func (f *TextField) Handle(event core.Event) bool {
 		if event.Button != core.MouseLeft {
 			return false
 		}
+		if _, startBottom, _, endBottom, ok := f.selectionHandlePoints(); ok {
+			startHit, endHit := selectionHandleRects(startBottom, endBottom)
+			if startHit.Contains(event.X, event.Y) {
+				a, b := e.selection()
+				e.Anchor, e.Caret = b, a
+				f.dragHandle = selectionHandleDragStart
+				f.closeSelectionMenu()
+				f.moved()
+				return true
+			}
+			if endHit.Contains(event.X, event.Y) {
+				a, b := e.selection()
+				e.Anchor, e.Caret = a, b
+				f.dragHandle = selectionHandleDragEnd
+				f.closeSelectionMenu()
+				f.moved()
+				return true
+			}
+		}
+		f.closeSelectionMenu()
+		f.touchSelection = false
+		f.dragHandle = selectionHandleDragNone
 		pos := f.positionAt(event.X, event.Y)
 		r := []rune(e.Text)
+		if event.PointerKind == core.PointerTouch {
+			e.moveRunes(r, pos, false)
+			f.moved()
+			return true
+		}
 		switch updateClickCount(event, &f.lastClick, &f.lastPoint, &f.clicks) {
 		case 2:
 			start, end := selectedWord(r, pos)
@@ -207,6 +301,15 @@ func (f *TextField) Handle(event core.Event) bool {
 		f.moved()
 		return true
 	case core.PointerMove:
+		if f.dragHandle != selectionHandleDragNone && f.Pressed() {
+			pos := f.positionAt(event.X, event.Y-selectionHandleRadius)
+			f.editor.Move(pos, true)
+			f.moved()
+			return true
+		}
+		if event.PointerKind == core.PointerTouch {
+			return false
+		}
 		if f.Pressed() {
 			inner, _, lines, h := f.textGeometry()
 			if f.Multiline {
@@ -225,6 +328,20 @@ func (f *TextField) Handle(event core.Event) bool {
 			}
 			f.editor.Move(f.positionAt(event.X, event.Y), true)
 			f.moved()
+			return true
+		}
+	case core.PointerUp, core.PointerCancel:
+		if f.dragHandle != selectionHandleDragNone {
+			f.dragHandle = selectionHandleDragNone
+			if event.Type == core.PointerUp {
+				a, b := e.selection()
+				if a < b {
+					f.openSelectionMenu()
+				} else {
+					f.touchSelection = false
+				}
+			}
+			f.InvalidatePaint()
 			return true
 		}
 	case core.PointerScroll:
@@ -267,6 +384,8 @@ func (f *TextField) Handle(event core.Event) bool {
 		return true
 	case core.TextInput:
 		if event.Rune >= 32 && event.Rune != 127 {
+			f.closeSelectionMenu()
+			f.touchSelection = false
 			return f.insert(string(event.Rune))
 		}
 	case core.KeyDown:

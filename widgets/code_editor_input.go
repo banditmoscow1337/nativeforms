@@ -22,16 +22,136 @@ func (e *CodeEditor) setScrollFromThumbY(thumbTopY float32, track, thumb core.Re
 	}
 }
 
+func (e *CodeEditor) closeSelectionMenu() {
+	if e.selectionPopup != 0 && e.Manager() != nil {
+		e.Manager().ClosePopup(e.selectionPopup)
+	}
+	e.selectionPopup = 0
+}
+
+func (e *CodeEditor) openSelectionMenu() core.PopupID {
+	e.closeSelectionMenu()
+	if e.Manager() == nil || !e.Enabled() {
+		return 0
+	}
+	a, b := e.selection()
+	hasSel := a < b
+	canModify := !e.ReadOnly
+	anchorFn := func() core.Rect {
+		if st, _, _, _, ok := e.selectionHandlePoints(); ok {
+			return core.Rect{X: st.X, Y: core.MaxFloat32(0, st.Y-52), W: 1, H: 1}
+		}
+		caret := e.CaretRect()
+		return core.Rect{X: caret.X, Y: core.MaxFloat32(0, caret.Y-52), W: 1, H: 1}
+	}
+	e.selectionPopup = openTextSelectionBar(e.Manager(), e, anchorFn, textSelectionActions{
+		CanCut:       hasSel && canModify,
+		CanCopy:      hasSel,
+		CanPaste:     canModify,
+		CanSelectAll: e.Document.Len() > 0,
+		OnCut: func() {
+			handleEditorClipboardShortcut(e.Manager(), core.KeyX, true, !e.ReadOnly, e.selectedText, func(s string) { e.replaceSelection(s) })
+			e.touchSelection = false
+		},
+		OnCopy: func() {
+			handleEditorClipboardShortcut(e.Manager(), core.KeyC, true, !e.ReadOnly, e.selectedText, func(s string) { e.replaceSelection(s) })
+		},
+		OnPaste: func() {
+			handleEditorClipboardShortcut(e.Manager(), core.KeyV, true, !e.ReadOnly, e.selectedText, func(s string) { e.replaceSelection(s) })
+			e.touchSelection = false
+		},
+		OnSelectAll: func() {
+			e.SetSelection(0, e.Document.Len())
+			e.touchSelection = true
+			e.openSelectionMenu()
+		},
+	})
+	return e.selectionPopup
+}
+
 func (e *CodeEditor) Handle(event core.Event) bool {
 	e.syncDocument()
+	// Handle selection handle dragging before touch scroll so dragging a handle
+	// adjusts selection instead of scrolling the editor.
+	if event.Type == core.PointerDown && event.Button == core.MouseLeft {
+		if _, startBottom, _, endBottom, ok := e.selectionHandlePoints(); ok {
+			startHit, endHit := selectionHandleRects(startBottom, endBottom)
+			if startHit.Contains(event.X, event.Y) {
+				a, b := e.selection()
+				e.Anchor, e.Caret = b, a
+				e.dragHandle = selectionHandleDragStart
+				e.closeSelectionMenu()
+				e.touch.Cancel()
+				e.moved(false)
+				return true
+			}
+			if endHit.Contains(event.X, event.Y) {
+				a, b := e.selection()
+				e.Anchor, e.Caret = a, b
+				e.dragHandle = selectionHandleDragEnd
+				e.closeSelectionMenu()
+				e.touch.Cancel()
+				e.moved(false)
+				return true
+			}
+		}
+	}
+	if e.dragHandle != selectionHandleDragNone {
+		switch event.Type {
+		case core.PointerMove:
+			if e.Pressed() {
+				e.move(e.offsetAt(event.X, event.Y-selectionHandleRadius), true, false)
+				return true
+			}
+		case core.PointerUp, core.PointerCancel:
+			e.dragHandle = selectionHandleDragNone
+			if event.Type == core.PointerUp {
+				a, b := e.selection()
+				if a < b {
+					e.openSelectionMenu()
+				} else {
+					e.touchSelection = false
+				}
+			}
+			e.InvalidatePaint()
+			return true
+		}
+	}
+	if consumed, suppressTap := e.touch.HandleTouch(e, e.Manager(), event, e.maxScrollX() > 0.5, e.maxScrollY() > 0.5, e.applyTouchScroll); consumed || suppressTap {
+		e.closeSelectionMenu()
+		return true
+	}
 	switch event.Type {
 	case core.FocusLost:
 		e.HideCompletions()
+		e.closeSelectionMenu()
+		e.touchSelection = false
+		e.dragHandle = selectionHandleDragNone
 		e.composing, e.preedit = false, ""
 		e.caretVisible = true
 		e.scrollDrag = false
+		e.touch.Cancel()
 		e.InvalidatePaint()
 		return true
+	case core.LongPress:
+		e.touch.Cancel()
+		view := e.contentRect()
+		if event.X >= view.X {
+			at := e.offsetAt(event.X, event.Y)
+			line, _ := e.Document.LineAtOffset(at)
+			start, end, _ := e.Document.LineRange(line)
+			text, _ := e.Document.Slice(start, end)
+			if len(text) > 0 {
+				wordStart, wordEnd := selectedWord([]rune(text), utf8.RuneCountInString(text[:at-start]))
+				e.Anchor, e.Caret = start+core.TextByteOffset(text, wordStart), start+core.TextByteOffset(text, wordEnd)
+			} else {
+				e.Anchor, e.Caret = at, at
+			}
+			e.touchSelection = true
+			e.moved(false)
+			e.openSelectionMenu()
+			return true
+		}
 	case core.PointerDown:
 		if event.Button == core.MouseRight {
 			if e.State.EventHandler() != nil && e.State.EventHandler()(event) {
@@ -54,17 +174,21 @@ func (e *CodeEditor) Handle(event core.Event) bool {
 		if event.Button != core.MouseLeft {
 			break
 		}
-		track, thumb := e.scrollbarThumbRect()
-		if !track.Empty() && track.Contains(event.X, event.Y) {
-			e.scrollDrag = true
-			if thumb.Contains(event.X, event.Y) {
-				e.scrollDragOffset = event.Y - thumb.Y
-			} else {
-				e.scrollDragOffset = thumb.H * 0.5
-				e.setScrollFromThumbY(event.Y-e.scrollDragOffset, track, thumb)
+		e.closeSelectionMenu()
+		e.touchSelection = false
+		if event.PointerKind != core.PointerTouch {
+			track, thumb := e.scrollbarThumbRect()
+			if !track.Empty() && track.Contains(event.X, event.Y) {
+				e.scrollDrag = true
+				if thumb.Contains(event.X, event.Y) {
+					e.scrollDragOffset = event.Y - thumb.Y
+				} else {
+					e.scrollDragOffset = thumb.H * 0.5
+					e.setScrollFromThumbY(event.Y-e.scrollDragOffset, track, thumb)
+				}
+				e.InvalidatePaint()
+				return true
 			}
-			e.InvalidatePaint()
-			return true
 		}
 		view := e.contentRect()
 		if event.X < view.X {
@@ -73,6 +197,10 @@ func (e *CodeEditor) Handle(event core.Event) bool {
 			return true
 		}
 		at := e.offsetAt(event.X, event.Y)
+		if event.PointerKind == core.PointerTouch {
+			e.move(at, false, false)
+			return true
+		}
 		switch updateClickCount(event, &e.lastClick, &e.lastPoint, &e.clicks) {
 		case 2, 3:
 			line, _ := e.Document.LineAtOffset(at)
@@ -90,6 +218,9 @@ func (e *CodeEditor) Handle(event core.Event) bool {
 		}
 		return true
 	case core.PointerMove:
+		if event.PointerKind == core.PointerTouch {
+			return false
+		}
 		track, thumb := e.scrollbarThumbRect()
 		hover := !track.Empty() && track.Contains(event.X, event.Y)
 		if hover != e.scrollHover {
@@ -113,6 +244,7 @@ func (e *CodeEditor) Handle(event core.Event) bool {
 			return true
 		}
 	case core.PointerScroll:
+		e.touch.Cancel()
 		beforeX, beforeY := e.scrollX, e.scrollY
 		maxY := e.maxScrollY()
 		maxX := e.maxScrollX()
@@ -166,6 +298,8 @@ func (e *CodeEditor) Handle(event core.Event) bool {
 		return true
 	case core.TextInput:
 		if event.Rune >= 32 && event.Rune != 127 {
+			e.closeSelectionMenu()
+			e.touchSelection = false
 			e.replaceSelection(string(event.Rune))
 			return true
 		}

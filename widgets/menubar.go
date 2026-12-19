@@ -135,6 +135,10 @@ func (bar *MenuBar) isPopupAlive() bool {
 		return true
 	}
 	bar.popupID = 0
+	if bar.activeIndex != -1 {
+		bar.activeIndex = -1
+		bar.InvalidatePaint()
+	}
 	return false
 }
 

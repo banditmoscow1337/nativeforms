@@ -47,7 +47,10 @@ type VirtualTree struct {
 	rowsDirty         bool
 	targetOffset      float32
 	smoothScrolling   bool
+	touch             touchScrollController
 }
+
+var _ core.TouchInterceptor = (*VirtualTree)(nil)
 
 // NewVirtualTree creates a [VirtualTree] backed by model.
 func NewVirtualTree(model TreeModel) *VirtualTree {
@@ -90,6 +93,22 @@ func (v *VirtualTree) maxOffset() float32 {
 	return core.MaxFloat32(0, float32(len(v.rows))*v.rowHeight()-v.Bounds().H)
 }
 
+func (v *VirtualTree) applyTouchScroll(_, dy float32) (bool, bool) {
+	v.smoothScrolling = false
+	before := v.Offset
+	v.Offset = core.ClampFloat32(v.Offset+dy, 0, v.maxOffset())
+	v.targetOffset = v.Offset
+	if v.Offset != before {
+		v.InvalidatePaint()
+		return false, true
+	}
+	return false, false
+}
+
+func (v *VirtualTree) InterceptTouch(event core.Event) bool {
+	return v.touch.InterceptTouch(v, v.Manager(), event, false, v.maxOffset() > 0.5, v.applyTouchScroll)
+}
+
 func (v *VirtualTree) Measure(c core.Constraints) core.Vec2 {
 	if v.rowsDirty || len(v.rows) == 0 {
 		v.rebuild()
@@ -112,28 +131,33 @@ func (v *VirtualTree) Arrange(r core.Rect) {
 }
 
 func (v *VirtualTree) StepSmoothScroll(dt float64) bool {
-	if !v.smoothScrolling {
-		return false
-	}
-	maxY := v.maxOffset()
-	v.targetOffset = core.ClampFloat32(v.targetOffset, 0, maxY)
-	dy := v.targetOffset - v.Offset
-	if absFloat32(dy) <= 0.35 {
-		changed := v.Offset != v.targetOffset
-		v.Offset = v.targetOffset
-		v.smoothScrolling = false
-		if changed {
+	animating := false
+	if v.smoothScrolling {
+		maxY := v.maxOffset()
+		v.targetOffset = core.ClampFloat32(v.targetOffset, 0, maxY)
+		dy := v.targetOffset - v.Offset
+		if absFloat32(dy) <= 0.35 {
+			changed := v.Offset != v.targetOffset
+			v.Offset = v.targetOffset
+			v.smoothScrolling = false
+			if changed {
+				v.InvalidatePaint()
+			}
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
+			v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
 			v.InvalidatePaint()
+			animating = true
 		}
-		return false
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
+	touchAnim, dirty := v.touch.Step(dt, false, v.maxOffset() > 0.5, v.applyTouchScroll)
+	if dirty {
+		v.InvalidatePaint()
 	}
-	alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
-	v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
-	v.InvalidatePaint()
-	return true
+	return animating || touchAnim
 }
 
 // ModelChanged rebuilds visible nodes after the model changes, including child
@@ -187,6 +211,7 @@ func (v *VirtualTree) Paint(c *core.Canvas) {
 		}
 		core.PaintIconLabel(c, icon, v.Model.Label(row.id), core.Rect{X: r.X + indent + 26, Y: r.Y, W: core.MaxFloat32(0, r.W-indent-rightReserve), H: r.H}, hasIcons, textColor, 1)
 	}
+	v.touch.PaintScrollbars(c, v.Bounds(), 0, 0, v.Offset, float32(len(v.rows))*h)
 	if v.Focused() {
 		c.RoundedBorder(v.Bounds(), radius, 1, c.Theme().Accent)
 	}
@@ -208,6 +233,9 @@ func (v *VirtualTree) SetSelected(id string) {
 }
 
 func (v *VirtualTree) Handle(e core.Event) bool {
+	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, false, v.maxOffset() > 0.5, v.applyTouchScroll); consumed || suppressTap {
+		return true
+	}
 	h := v.rowHeight()
 	switch e.Type {
 	case core.PointerDown:
@@ -241,6 +269,7 @@ func (v *VirtualTree) Handle(e core.Event) bool {
 			return true
 		}
 	case core.PointerScroll:
+		v.touch.Cancel()
 		before := v.Offset
 		maxY := v.maxOffset()
 		if !v.smoothScrolling {
@@ -288,6 +317,7 @@ func (v *VirtualTree) Handle(e core.Event) bool {
 		index = max(0, min(len(v.rows)-1, index))
 		v.SetSelected(v.rows[index].id)
 		v.smoothScrolling = false
+		v.touch.Cancel()
 		v.Offset = scrollRowIntoView(v.Offset, float32(index)*h, h, v.Bounds().H)
 		v.targetOffset = v.Offset
 		v.InvalidatePaint()

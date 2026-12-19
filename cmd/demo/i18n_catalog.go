@@ -1,3 +1,5 @@
+//go:build !android
+
 package main
 
 import "github.com/banditmoscow1337/nativeforms/core"

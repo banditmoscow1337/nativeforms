@@ -89,7 +89,10 @@ type VirtualList struct {
 	OnSelect        func(string)
 	targetOffset    float32
 	smoothScrolling bool
+	touch           touchScrollController
 }
+
+var _ core.TouchInterceptor = (*VirtualList)(nil)
 
 // NewVirtualList creates a [VirtualList] backed by model.
 func NewVirtualList(model ListModel) *VirtualList {
@@ -113,6 +116,22 @@ func (v *VirtualList) maxOffset() float32 {
 	return core.MaxFloat32(0, float32(v.count())*v.rowHeight()-v.Bounds().H)
 }
 
+func (v *VirtualList) applyTouchScroll(_, dy float32) (bool, bool) {
+	v.smoothScrolling = false
+	before := v.Offset
+	v.Offset = core.ClampFloat32(v.Offset+dy, 0, v.maxOffset())
+	v.targetOffset = v.Offset
+	if v.Offset != before {
+		v.InvalidatePaint()
+		return false, true
+	}
+	return false, false
+}
+
+func (v *VirtualList) InterceptTouch(event core.Event) bool {
+	return v.touch.InterceptTouch(v, v.Manager(), event, false, v.maxOffset() > 0.5, v.applyTouchScroll)
+}
+
 func (v *VirtualList) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&v.State, core.Vec2{X: 160, Y: core.MinFloat32(400, float32(v.count())*v.rowHeight())}, c)
 }
@@ -129,28 +148,33 @@ func (v *VirtualList) Arrange(r core.Rect) {
 }
 
 func (v *VirtualList) StepSmoothScroll(dt float64) bool {
-	if !v.smoothScrolling {
-		return false
-	}
-	maxY := v.maxOffset()
-	v.targetOffset = core.ClampFloat32(v.targetOffset, 0, maxY)
-	dy := v.targetOffset - v.Offset
-	if absFloat32(dy) <= 0.35 {
-		changed := v.Offset != v.targetOffset
-		v.Offset = v.targetOffset
-		v.smoothScrolling = false
-		if changed {
+	animating := false
+	if v.smoothScrolling {
+		maxY := v.maxOffset()
+		v.targetOffset = core.ClampFloat32(v.targetOffset, 0, maxY)
+		dy := v.targetOffset - v.Offset
+		if absFloat32(dy) <= 0.35 {
+			changed := v.Offset != v.targetOffset
+			v.Offset = v.targetOffset
+			v.smoothScrolling = false
+			if changed {
+				v.InvalidatePaint()
+			}
+		} else {
+			if dt <= 0 || dt > 0.1 {
+				dt = 1.0 / 120.0
+			}
+			alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
+			v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
 			v.InvalidatePaint()
+			animating = true
 		}
-		return false
 	}
-	if dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 120.0
+	touchAnim, dirty := v.touch.Step(dt, false, v.maxOffset() > 0.5, v.applyTouchScroll)
+	if dirty {
+		v.InvalidatePaint()
 	}
-	alpha := core.ClampFloat32(float32(1.0-math.Exp(-dt*28.0)), 0.18, 0.85)
-	v.Offset = core.ClampFloat32(v.Offset+dy*alpha, 0, maxY)
-	v.InvalidatePaint()
-	return true
+	return animating || touchAnim
 }
 
 // ModelChanged invalidates rows after the backing model changes.
@@ -198,6 +222,7 @@ func (v *VirtualList) Paint(c *core.Canvas) {
 		}
 		core.PaintIconLabel(c, icon, v.Model.Label(i), labelRect, hasIcons, textColor, 1)
 	}
+	v.touch.PaintScrollbars(c, v.Bounds(), 0, 0, v.Offset, float32(v.count())*h)
 	if v.Focused() {
 		c.RoundedBorder(v.Bounds(), radius, 1, c.Theme().Accent)
 	}
@@ -222,6 +247,7 @@ func (v *VirtualList) ScrollTo(index int) {
 	h := v.rowHeight()
 	before := v.Offset
 	v.smoothScrolling = false
+	v.touch.Cancel()
 	v.Offset = scrollRowIntoView(v.Offset, float32(index)*h, h, v.Bounds().H)
 	v.Arrange(v.Bounds())
 	if v.Offset != before {
@@ -242,6 +268,9 @@ func (v *VirtualList) move(step int) bool {
 }
 
 func (v *VirtualList) Handle(e core.Event) bool {
+	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, false, v.maxOffset() > 0.5, v.applyTouchScroll); consumed || suppressTap {
+		return true
+	}
 	switch e.Type {
 	case core.PointerDown:
 		if e.Button == core.MouseRight {
@@ -267,6 +296,7 @@ func (v *VirtualList) Handle(e core.Event) bool {
 			}
 		}
 	case core.PointerScroll:
+		v.touch.Cancel()
 		previous := v.Offset
 		maxY := v.maxOffset()
 		if !v.smoothScrolling {

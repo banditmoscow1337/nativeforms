@@ -27,6 +27,7 @@ func (manager *Manager) BeginFrame(width, height int, deltaSeconds float64) {
 			manager.SetCaretDue(time.Time{})
 		}
 	}
+	manager.fireLongPressIfDue(now)
 
 	manager.mu.Lock()
 	observer := manager.frameObserver
@@ -172,6 +173,7 @@ func (manager *Manager) NextFrameDeadline() (time.Time, bool) {
 	smoothActive := manager.smoothActive
 	smoothDue := manager.smoothDue
 	caretDue := manager.caretDue
+	longPressDue := manager.longPressDue
 	manager.mu.RUnlock()
 	if !visible {
 		return time.Time{}, false
@@ -189,6 +191,9 @@ func (manager *Manager) NextFrameDeadline() (time.Time, bool) {
 	}
 	if !caretDue.IsZero() && (deadline.IsZero() || caretDue.Before(deadline)) {
 		deadline = caretDue
+	}
+	if !longPressDue.IsZero() && (deadline.IsZero() || longPressDue.Before(deadline)) {
+		deadline = longPressDue
 	}
 	if smoothActive && !smoothDue.IsZero() && (deadline.IsZero() || smoothDue.Before(deadline)) {
 		deadline = smoothDue

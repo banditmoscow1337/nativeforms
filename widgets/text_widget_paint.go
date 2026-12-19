@@ -39,17 +39,12 @@ func (f *TextField) lineStringAt(i int, r []rune, line textLine) string {
 	return string(r[line.start:line.end])
 }
 
-func (f *TextField) caretPoint(inner core.Rect, r []rune, lines []textLine, lineHeight float32) core.Vec2 {
-	caret := f.editor.Caret
-	if f.editor.Preedit != "" {
-		a, _ := f.editor.selection()
-		caret = a + max(0, f.editor.PreeditCaret)
-	}
+func (f *TextField) pointAtRune(inner core.Rect, r []rune, lines []textLine, lineHeight float32, pos int) core.Vec2 {
 	if len(lines) > 0 {
-		i := sort.Search(len(lines), func(i int) bool { return lines[i].end >= caret })
+		i := sort.Search(len(lines), func(i int) bool { return lines[i].end >= pos })
 		i = min(i, len(lines)-1)
 		line := lines[i]
-		end := min(max(caret, line.start), line.end)
+		end := min(max(pos, line.start), line.end)
 		spec := f.fontSpec()
 		var cx float32
 		if f.FontContext() == nil && !font.HasTextShaper() {
@@ -61,6 +56,31 @@ func (f *TextField) caretPoint(inner core.Rect, r []rune, lines []textLine, line
 			Y: inner.Y + float32(i)*lineHeight - f.scrollY}
 	}
 	return core.Vec2{X: inner.X, Y: inner.Y}
+}
+
+func (f *TextField) caretPoint(inner core.Rect, r []rune, lines []textLine, lineHeight float32) core.Vec2 {
+	caret := f.editor.Caret
+	if f.editor.Preedit != "" {
+		a, _ := f.editor.selection()
+		caret = a + max(0, f.editor.PreeditCaret)
+	}
+	return f.pointAtRune(inner, r, lines, lineHeight, caret)
+}
+
+func (f *TextField) selectionHandlePoints() (startTop, startBottom, endTop, endBottom core.Vec2, ok bool) {
+	if !f.touchSelection || !f.Focused() || f.editor == nil {
+		return core.Vec2{}, core.Vec2{}, core.Vec2{}, core.Vec2{}, false
+	}
+	a, b := f.editor.selection()
+	if a >= b {
+		return core.Vec2{}, core.Vec2{}, core.Vec2{}, core.Vec2{}, false
+	}
+	inner, r, lines, h := f.compositionGeometry()
+	startTop = f.pointAtRune(inner, r, lines, h, a)
+	endTop = f.pointAtRune(inner, r, lines, h, b)
+	startBottom = core.Vec2{X: startTop.X, Y: startTop.Y + h}
+	endBottom = core.Vec2{X: endTop.X, Y: endTop.Y + h}
+	return startTop, startBottom, endTop, endBottom, true
 }
 
 func (f *TextField) CaretRect() core.Rect {
@@ -105,7 +125,6 @@ func (f *TextField) Paint(c *core.Canvas) {
 		c.RoundedBorder(f.Bounds(), radius, 1, border)
 	}
 	c.PushClip(f.Bounds().Inset(core.Symmetric(10, 4)))
-	defer c.PopClip()
 	point := f.caretPoint(inner, r, lines, lineHeight)
 	if f.Focused() {
 		f.revealCaret(inner, point, lineHeight)
@@ -180,6 +199,10 @@ func (f *TextField) Paint(c *core.Canvas) {
 			caretCol = core.RGBA(12, 16, 26, 255)
 		}
 		c.Rect(core.Rect{X: point.X, Y: point.Y + 1, W: 2.2, H: core.MaxFloat32(2, lineHeight-2)}, caretCol)
+	}
+	c.PopClip()
+	if startTop, startBottom, endTop, endBottom, ok := f.selectionHandlePoints(); ok {
+		paintSelectionHandles(c, startTop, startBottom, endTop, endBottom)
 	}
 }
 

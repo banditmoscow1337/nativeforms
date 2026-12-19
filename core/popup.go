@@ -22,17 +22,32 @@ type PopupOptions struct {
 	OnKeyDown func(Event) bool
 }
 
+// CompactViewportWidth is the logical width breakpoint (in dp) below which
+// dialogs, combo boxes, and color pickers adapt into mobile bottom sheets.
+const CompactViewportWidth float32 = 600
+
 type popupEntry struct {
-	id        PopupID
-	content   Component
-	bounds    Rect
-	modal     bool
-	previous  Component
-	passive   bool
-	keepFocus bool
-	owner     Component
-	anchor    func() Rect
-	onKeyDown func(Event) bool
+	id             PopupID
+	content        Component
+	bounds         Rect
+	modal          bool
+	previous       Component
+	passive        bool
+	keepFocus      bool
+	owner          Component
+	anchor         func() Rect
+	anchorMode     Anchor
+	dismissOnScrim bool
+	onKeyDown      func(Event) bool
+}
+
+// IsCompactViewport reports whether the laid-out viewport is narrower than
+// CompactViewportWidth (600 dp), indicating a phone/compact mobile layout.
+func (manager *Manager) IsCompactViewport() bool {
+	manager.mu.RLock()
+	w := manager.layoutWidth
+	manager.mu.RUnlock()
+	return w > 0 && float32(w) < CompactViewportWidth
 }
 
 func (manager *Manager) OpenPopup(content Component, bounds Rect, modal bool) PopupID {
@@ -204,7 +219,195 @@ func (manager *Manager) ShowTooltip(text string, bounds Rect) PopupID {
 	return id
 }
 
+const (
+	bottomSheetHandleHeight     float32 = 24
+	bottomSheetDismissThreshold float32 = 64
+)
+
+type bottomSheetContainer struct {
+	State
+	content     Component
+	popupID     PopupID
+	dragOffsetY float32
+	dragging    bool
+	dragStartY  float32
+	pointerID   int32
+}
+
+var _ TouchInterceptor = (*bottomSheetContainer)(nil)
+
+func newBottomSheetContainer(content Component) *bottomSheetContainer {
+	s := &bottomSheetContainer{content: content}
+	s.Init(s)
+	s.Add(content)
+	return s
+}
+
+func (s *bottomSheetContainer) safeBottom() float32 {
+	if s.manager == nil {
+		return 0
+	}
+	return s.manager.SafeAreaInsets().Bottom
+}
+
+func (s *bottomSheetContainer) Measure(constraints Constraints) Vec2 {
+	safeB := s.safeBottom()
+	chrome := bottomSheetHandleHeight + safeB
+	childC := constraints
+	if childC.HasMaxY() {
+		childC.Max.Y = MaxFloat32(0, childC.Max.Y-chrome)
+		childC.Min.Y = MinFloat32(childC.Min.Y, childC.Max.Y)
+	}
+	size := Vec2{X: constraints.Max.X, Y: chrome}
+	if s.content != nil {
+		cs := s.content.Measure(childC)
+		size.X = MaxFloat32(size.X, cs.X)
+		size.Y = cs.Y + chrome
+	}
+	return constraints.Constrain(size)
+}
+
+func (s *bottomSheetContainer) Arrange(r Rect) {
+	s.SetBounds(r)
+	if s.content != nil {
+		safeB := s.safeBottom()
+		s.content.Arrange(Rect{
+			X: r.X,
+			Y: r.Y + bottomSheetHandleHeight,
+			W: r.W,
+			H: MaxFloat32(0, r.H-bottomSheetHandleHeight-safeB),
+		})
+	}
+}
+
+func (s *bottomSheetContainer) Paint(canvas *Canvas) {
+	if s.Bounds().Empty() {
+		return
+	}
+	theme := canvas.Theme()
+	r := s.Bounds()
+	radius := MaxFloat32(12, theme.CornerRadius)
+	bg := theme.PanelAlt
+	bg.A = 1
+	canvas.RoundedRect(r, radius, bg)
+	canvas.RoundedBorder(r, radius, 1, theme.Border)
+	// Top drag handle pill
+	pillW, pillH := float32(36), float32(4)
+	pill := Rect{X: r.X + (r.W-pillW)*0.5, Y: r.Y + (bottomSheetHandleHeight-pillH)*0.5, W: pillW, H: pillH}
+	canvas.RoundedRect(pill, 2, theme.MutedText.WithAlpha(0.55))
+}
+
+func (s *bottomSheetContainer) InterceptTouch(event Event) bool {
+	if event.PointerKind != PointerTouch {
+		return false
+	}
+	switch event.Type {
+	case PointerDown:
+		if event.Button == MouseLeft && s.Bounds().Contains(event.X, event.Y) {
+			s.dragStartY = event.Y
+			s.pointerID = event.PointerID
+		}
+	case PointerMove:
+		if event.PointerID == s.pointerID && !s.dragging {
+			dy := event.Y - s.dragStartY
+			if dy >= touchSlopDP && s.dragStartY <= s.Bounds().Y+bottomSheetHandleHeight+24 {
+				s.dragging = true
+				s.dragOffsetY = MaxFloat32(0, dy)
+				if s.manager != nil {
+					s.manager.CapturePointer(s, MouseLeft)
+				}
+				s.InvalidateLayout()
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *bottomSheetContainer) Handle(event Event) bool {
+	switch event.Type {
+	case PointerDown:
+		if event.Button == MouseLeft && s.Bounds().Contains(event.X, event.Y) && event.Y <= s.Bounds().Y+bottomSheetHandleHeight {
+			s.dragging = true
+			s.dragStartY = event.Y
+			s.pointerID = event.PointerID
+			s.dragOffsetY = 0
+			return true
+		}
+	case PointerMove:
+		if s.dragging {
+			s.dragOffsetY = MaxFloat32(0, event.Y-s.dragStartY)
+			s.InvalidateLayout()
+			return true
+		}
+	case PointerUp, PointerCancel:
+		if s.dragging {
+			dismiss := event.Type == PointerUp && s.dragOffsetY >= bottomSheetDismissThreshold
+			s.dragging = false
+			s.dragOffsetY = 0
+			if dismiss && s.manager != nil && s.popupID != 0 {
+				s.manager.ClosePopup(s.popupID)
+				return true
+			}
+			s.InvalidateLayout()
+			return true
+		}
+	}
+	return s.State.Handle(event)
+}
+
+// OpenBottomSheet opens content inside a modal bottom sheet anchored to the
+// bottom of the viewport with a dimmed scrim, swipe-down dismiss, scrim-tap
+// dismiss, and Back/Escape key dismissal.
+func (manager *Manager) OpenBottomSheet(content Component, maxHeight float32) PopupID {
+	if content == nil {
+		return 0
+	}
+	manager.CancelPointerCapture()
+	manager.setHovered(nil)
+	if manager.tooltipID != 0 {
+		manager.ClosePopup(manager.tooltipID)
+		manager.tooltipID = 0
+	}
+	sheet := newBottomSheetContainer(content)
+	manager.nextPopup++
+	id := manager.nextPopup
+	sheet.popupID = id
+	BindTree(sheet, nil, manager)
+	ApplyTheme(sheet, manager.theme)
+	if manager.lang != nil {
+		applyLocale(sheet, manager.lang)
+	}
+	manager.mu.Lock()
+	manager.popups = append(manager.popups, popupEntry{
+		id:             id,
+		content:        sheet,
+		bounds:         Rect{H: maxHeight},
+		modal:          true,
+		previous:       manager.focused,
+		anchorMode:     AnchorBottom,
+		dismissOnScrim: true,
+	})
+	manager.mu.Unlock()
+	if menu, ok := content.(*Menu); ok {
+		menu.popup = id
+	}
+	var stackFocus [16]Component
+	focusables := stackFocus[:0]
+	CollectFocusable(content, &focusables)
+	if len(focusables) > 0 {
+		manager.SetFocus(focusables[0])
+	} else {
+		manager.SetFocus(nil)
+	}
+	manager.InvalidateLayout()
+	return id
+}
+
 func (manager *Manager) OpenDialog(content Component, width, height float32) PopupID {
+	if manager.IsCompactViewport() {
+		return manager.OpenBottomSheet(content, height)
+	}
 	w, h := float32(manager.layoutWidth), float32(manager.layoutHeight)
 	if width <= 0 {
 		width = MinFloat32(w-32, 480)
@@ -293,6 +496,32 @@ func (manager *Manager) popupHit(x, y float32) (Component, bool) {
 func (manager *Manager) layoutPopups(viewport Rect) {
 	for i := range manager.popups {
 		entry := &manager.popups[i]
+		if entry.anchorMode == AnchorBottom {
+			maxW := MaxFloat32(0, viewport.W)
+			maxH := MaxFloat32(0, viewport.H*0.85)
+			if entry.bounds.H > 0 {
+				maxH = MinFloat32(maxH, entry.bounds.H)
+			}
+			size := entry.content.Measure(Constraints{
+				Min:      Vec2{X: maxW},
+				Max:      Vec2{X: maxW, Y: maxH},
+				BoundedX: true,
+				BoundedY: true,
+			})
+			h := MinFloat32(maxH, MaxFloat32(0, size.Y))
+			dragY := float32(0)
+			if sheet, ok := entry.content.(*bottomSheetContainer); ok {
+				dragY = sheet.dragOffsetY
+			}
+			bounds := Rect{
+				X: viewport.X,
+				Y: viewport.Y + viewport.H - h + dragY,
+				W: maxW,
+				H: h,
+			}
+			entry.content.Arrange(bounds)
+			continue
+		}
 		bounds := entry.bounds
 		var anchor Rect
 		if entry.anchor != nil {

@@ -231,6 +231,10 @@ func (cp *ColorPicker) openPopup() bool {
 	popupPicker.ShowHex = cp.ShowHex
 	popupPicker.Presets = cp.Presets
 	popupPicker.SetCornerRadius(cp.CornerRadius())
+	if cp.Manager().IsCompactViewport() {
+		cp.popupID = cp.Manager().OpenBottomSheet(popupPicker, 0)
+		return true
+	}
 	w := core.MaxFloat32(260, cp.Bounds().W)
 	h := popupPicker.MeasureTextSize().Y
 	cp.popupID = cp.Manager().OpenPopup(popupPicker, core.Rect{X: cp.Bounds().X, Y: cp.Bounds().Y + cp.Bounds().H + 2, W: w, H: h}, false)

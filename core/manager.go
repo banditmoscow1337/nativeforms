@@ -79,6 +79,14 @@ type Manager struct {
 	frameObserverOptions FrameObserverOptions
 	frameTrace           *FrameTrace
 	caretDue             time.Time
+	longPressTarget      Component
+	longPressPos         Vec2
+	longPressID          int32
+	longPressKind        PointerKind
+	longPressDue         time.Time
+	safeAreaInsets       Insets
+	imeInsets            Insets
+	textInputFocusChange func(focused bool)
 	popups               []popupEntry
 	nextPopup            PopupID
 	tooltipID            PopupID
@@ -132,6 +140,7 @@ func (manager *Manager) Close() {
 	manager.wake = nil
 	manager.clipboardRead, manager.clipboardWrite = nil, nil
 	manager.unhandled = nil
+	manager.textInputFocusChange = nil
 	manager.frameObserver = nil
 	manager.lang = nil
 	clear(manager.shortcuts)
@@ -192,12 +201,17 @@ func (manager *Manager) SetRoot(root Component) {
 		manager.frame.Commands = make([]DrawCommand, 0, est+64)
 		manager.prevCmdCount = 0
 	}
+	_, wasText := blurred.(TextInputClient)
+	onTextFocus := manager.textInputFocusChange
 	manager.mu.Unlock()
 	if lm != nil && root != nil {
 		applyLocale(root, lm)
 	}
 	if blurred != nil {
 		blurred.Handle(Event{Type: FocusLost})
+	}
+	if wasText && onTextFocus != nil {
+		onTextFocus(false)
 	}
 	manager.InvalidateLayout()
 }
@@ -216,13 +230,30 @@ func (manager *Manager) PopupCount() int {
 }
 
 // PopupContent returns the content component of the i-th open popup.
+// For bottom sheets opened via [Manager.OpenBottomSheet], this unwraps the
+// internal sheet chrome and returns the user-supplied content component.
 func (manager *Manager) PopupContent(index int) Component {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	if index < 0 || index >= len(manager.popups) {
 		return nil
 	}
-	return manager.popups[index].content
+	content := manager.popups[index].content
+	if sheet, ok := content.(*bottomSheetContainer); ok {
+		return sheet.content
+	}
+	return content
+}
+
+// PopupAnchor returns the anchor mode of the i-th open popup (e.g. [AnchorBottom]
+// for bottom sheets).
+func (manager *Manager) PopupAnchor(index int) Anchor {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if index < 0 || index >= len(manager.popups) {
+		return AnchorTopLeft
+	}
+	return manager.popups[index].anchorMode
 }
 
 // Captured returns the component currently holding pointer capture, if any.
@@ -255,6 +286,9 @@ func (manager *Manager) finishClearInteraction(blurred Component) {
 	if blurred != nil {
 		blurred.Handle(Event{Type: FocusLost})
 		manager.closeUnfocusedPopupsOutside(nil)
+		if _, wasText := blurred.(TextInputClient); wasText {
+			manager.notifyTextInputFocus(false)
+		}
 	}
 	manager.InvalidatePaint()
 }
@@ -443,4 +477,84 @@ func (manager *Manager) ClipboardHandlers() (func() (string, error), func(string
 	read, write := manager.clipboardRead, manager.clipboardWrite
 	manager.mu.RUnlock()
 	return read, write
+}
+
+func clampInsets(in Insets) Insets {
+	return Insets{
+		Top:    MaxFloat32(0, in.Top),
+		Right:  MaxFloat32(0, in.Right),
+		Bottom: MaxFloat32(0, in.Bottom),
+		Left:   MaxFloat32(0, in.Left),
+	}
+}
+
+// SetSafeAreaInsets records system bar, display cutout, and gesture insets in logical dp.
+func (manager *Manager) SetSafeAreaInsets(insets Insets) {
+	insets = clampInsets(insets)
+	manager.mu.Lock()
+	changed := manager.safeAreaInsets != insets
+	manager.safeAreaInsets = insets
+	manager.mu.Unlock()
+	if changed {
+		manager.InvalidateLayout()
+	}
+}
+
+// SafeAreaInsets returns the current safe area insets in logical dp.
+func (manager *Manager) SafeAreaInsets() Insets {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.safeAreaInsets
+}
+
+// SetIMEInsets records soft keyboard occlusion insets in logical dp.
+// When the keyboard expands while a TextInputClient is focused, enclosing
+// scroll containers automatically reveal the focused component above the IME.
+func (manager *Manager) SetIMEInsets(insets Insets) {
+	insets = clampInsets(insets)
+	manager.mu.Lock()
+	changed := manager.imeInsets != insets
+	manager.imeInsets = insets
+	focused := manager.focused
+	manager.mu.Unlock()
+	if !changed {
+		return
+	}
+	if insets.Bottom > 0 {
+		if _, ok := focused.(TextInputClient); ok {
+			manager.scrollFocusedIntoView(focused)
+		}
+	}
+	manager.InvalidateLayout()
+}
+
+// IMEInsets returns the current soft keyboard occlusion insets in logical dp.
+func (manager *Manager) IMEInsets() Insets {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.imeInsets
+}
+
+// ViewportSize returns the most recently laid-out logical viewport dimensions.
+func (manager *Manager) ViewportSize() (int, int) {
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	return manager.layoutWidth, manager.layoutHeight
+}
+
+// SetTextInputFocusHandler registers a callback invoked whenever focus enters
+// or leaves a TextInputClient (used by mobile backends to toggle the soft keyboard).
+func (manager *Manager) SetTextInputFocusHandler(fn func(focused bool)) {
+	manager.mu.Lock()
+	manager.textInputFocusChange = fn
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) notifyTextInputFocus(focused bool) {
+	manager.mu.RLock()
+	fn := manager.textInputFocusChange
+	manager.mu.RUnlock()
+	if fn != nil {
+		fn(focused)
+	}
 }

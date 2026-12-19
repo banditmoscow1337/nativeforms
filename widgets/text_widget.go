@@ -66,6 +66,9 @@ type TextField struct {
 	snapVersion                      uint64
 	snapCaret, snapAnchor, snapMax   int
 	snapState                        core.TextInputState
+	touchSelection                   bool
+	dragHandle                       uint8
+	selectionPopup                   core.PopupID
 }
 
 // NewTextField creates a single-line [TextField] with initial text and change callback.

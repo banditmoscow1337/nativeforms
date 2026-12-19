@@ -189,11 +189,7 @@ func (button *Button) Paint(canvas *core.Canvas) {
 	if button.TextColor.A > 0 {
 		color = button.TextColor
 	} else if button.Primary && button.Enabled() {
-		if canvas.Theme().IsLight() {
-			color = core.RGBA(255, 255, 255, 255)
-		} else {
-			color = core.RGBA(24, 38, 18, 255)
-		}
+		color = contrastTextOnColor(bg)
 	} else if button.Active && button.Enabled() {
 		color = canvas.Theme().Accent
 	} else if button.Danger && button.Enabled() {
@@ -245,6 +241,7 @@ func NewToggle(text string, value bool, onChange func(bool)) *Toggle {
 	toggle.Init(toggle)
 	toggle.SetFocusable(true)
 	toggle.SetMinimumSize(core.Vec2{X: 300})
+	toggle.SetMinHitSize(core.Vec2{X: 44, Y: 44})
 	return toggle
 }
 
@@ -305,10 +302,36 @@ func (toggle *Toggle) Paint(canvas *core.Canvas) {
 	valueColor := canvas.Theme().MutedText
 	if toggle.Value {
 		value = "ON"
-		valueColor = canvas.Theme().AccentHover
+		valueColor = readableAccentOn(canvas.Theme().AccentHover, canvas.Theme().Control, canvas.Theme().Text)
 	}
 	valRect := core.Rect{X: inner.X + label.W, Y: inner.Y, W: core.MaxFloat32(0, inner.W-label.W), H: inner.H}
 	canvas.Text(value, valRect, canvas.Theme().FontSize, core.TextRight, valueColor)
+}
+
+func relativeLuminance(c core.Color) float32 {
+	return 0.2126*c.R + 0.7152*c.G + 0.0722*c.B
+}
+
+// contrastTextOnColor picks dark or light text with strong contrast against bg.
+func contrastTextOnColor(bg core.Color) core.Color {
+	if relativeLuminance(bg) > 0.45 {
+		return core.RGBA(15, 18, 24, 255)
+	}
+	return core.RGBA(255, 255, 255, 255)
+}
+
+// readableAccentOn returns accent when it contrasts clearly against bg, otherwise fallback.
+func readableAccentOn(accent, bg, fallback core.Color) core.Color {
+	la := relativeLuminance(accent)
+	lb := relativeLuminance(bg)
+	hi, lo := la, lb
+	if lo > hi {
+		hi, lo = lo, hi
+	}
+	if (hi+0.05)/(lo+0.05) >= 3.0 {
+		return accent
+	}
+	return fallback
 }
 
 func (toggle *Toggle) Handle(event core.Event) bool {

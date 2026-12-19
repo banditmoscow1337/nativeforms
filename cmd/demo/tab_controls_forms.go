@@ -1,12 +1,14 @@
+//go:build !android
+
 package main
 
 import (
 	"github.com/banditmoscow1337/nativeforms/font"
 
 	"github.com/banditmoscow1337/nativeforms/core"
-)
 
-import ui "github.com/banditmoscow1337/nativeforms/widgets"
+	ui "github.com/banditmoscow1337/nativeforms/widgets"
+)
 
 func (d *demoApp) buildControlsRightPane() *ui.ScrollPanel {
 	rightStack := ui.NewStack(core.Vertical, 8)

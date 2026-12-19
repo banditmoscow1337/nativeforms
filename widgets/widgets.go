@@ -72,7 +72,7 @@ func handleControlActivation(state *core.State, event core.Event, onActivate fun
 			return true
 		}
 	case core.PointerUp:
-		if event.Button == core.MouseLeft && state.Pressed() && state.Bounds().Contains(event.X, event.Y) {
+		if event.Button == core.MouseLeft && state.Pressed() && state.HitContains(event.X, event.Y) {
 			if onActivate != nil {
 				onActivate()
 			}

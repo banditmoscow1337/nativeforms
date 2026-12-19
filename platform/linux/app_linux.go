@@ -40,9 +40,9 @@ type App struct {
 	wakeFD   int
 	autoQuit bool // legacy Window.Run
 	runErr   error
-	trayMu    sync.Mutex
-	tray      *TrayOptions
-	trayHost  *linuxTray
+	trayMu   sync.Mutex
+	tray     *TrayOptions
+	trayHost *linuxTray
 }
 
 var appMu sync.Mutex

@@ -154,10 +154,15 @@ func (p *OutputPanel) buildContextMenu(x, y float32) []core.MenuItem {
 }
 
 func (p *OutputPanel) Handle(event core.Event) bool {
+	if consumed, suppressTap := p.touch.HandleTouch(p, p.Manager(), event, p.maxScrollX() > 0.5, p.maxScrollY() > 0.5, p.applyTouchScroll); consumed || suppressTap {
+		p.selecting = false
+		return true
+	}
 	switch event.Type {
 	case core.FocusLost:
 		p.selecting = false
 		p.scrollDrag = false
+		p.touch.Cancel()
 		p.composing = false
 		p.preedit = ""
 		p.InvalidatePaint()
@@ -176,17 +181,19 @@ func (p *OutputPanel) Handle(event core.Event) bool {
 		if event.Button != core.MouseLeft {
 			break
 		}
-		track, thumb := p.scrollbarThumbRect()
-		if !track.Empty() && track.Contains(event.X, event.Y) {
-			p.scrollDrag = true
-			if thumb.Contains(event.X, event.Y) {
-				p.scrollDragOff = event.Y - thumb.Y
-			} else {
-				p.scrollDragOff = thumb.H * 0.5
-				p.setScrollFromThumbY(event.Y-p.scrollDragOff, track, thumb)
+		if event.PointerKind != core.PointerTouch {
+			track, thumb := p.scrollbarThumbRect()
+			if !track.Empty() && track.Contains(event.X, event.Y) {
+				p.scrollDrag = true
+				if thumb.Contains(event.X, event.Y) {
+					p.scrollDragOff = event.Y - thumb.Y
+				} else {
+					p.scrollDragOff = thumb.H * 0.5
+					p.setScrollFromThumbY(event.Y-p.scrollDragOff, track, thumb)
+				}
+				p.InvalidatePaint()
+				return true
 			}
-			p.InvalidatePaint()
-			return true
 		}
 		pos := p.posAt(event.X, event.Y)
 		switch updateClickCount(event, &p.lastClick, &p.lastPoint, &p.clicks) {
@@ -208,11 +215,14 @@ func (p *OutputPanel) Handle(event core.Event) bool {
 				p.selAnchor = pos
 				p.selCaret = pos
 			}
-			p.selecting = true
+			p.selecting = event.PointerKind != core.PointerTouch
 		}
 		p.InvalidatePaint()
 		return true
 	case core.PointerMove:
+		if event.PointerKind == core.PointerTouch {
+			return false
+		}
 		track, thumb := p.scrollbarThumbRect()
 		hover := !track.Empty() && track.Contains(event.X, event.Y)
 		if hover != p.scrollHover {
@@ -249,6 +259,7 @@ func (p *OutputPanel) Handle(event core.Event) bool {
 			}
 		}
 	case core.PointerScroll:
+		p.touch.Cancel()
 		beforeX, beforeY := p.scrollX, p.scrollY
 		maxY := p.maxScrollY()
 		maxX := p.maxScrollX()

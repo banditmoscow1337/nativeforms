@@ -46,9 +46,18 @@ func TestShouldPollImmediately(t *testing.T) {
 		t.Fatalf("expected visible renderable dirty window to poll immediately")
 	}
 
-	closing := *visible
+	closing := &Window{
+		manager:       mgr,
+		width:         560,
+		height:        600,
+		geomValid:     true,
+		cachedBoundsW: 560,
+		cachedBoundsH: 600,
+		cachedPixelW:  1120,
+		cachedPixelH:  1200,
+	}
 	closing.closing.Store(true)
-	if shouldPollImmediately(&closing) {
+	if shouldPollImmediately(closing) {
 		t.Fatalf("expected closing window not to poll immediately")
 	}
 

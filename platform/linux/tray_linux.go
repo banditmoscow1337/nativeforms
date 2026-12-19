@@ -369,18 +369,18 @@ func (t *linuxTray) sniAllProperties() dbValue {
 	}
 	pixmaps := encodeSNIPixmap(opts.Icon)
 	return dbDict(map[string]dbValue{
-		"Category":       {"s", "ApplicationStatus"},
-		"Id":             {"s", sanitizeSNIID(title)},
-		"Title":          {"s", title},
-		"Status":         {"s", "Active"},
-		"WindowId":       {"u", uint32(0)},
-		"IconName":       {"s", ""},
-		"IconPixmap":     pixmaps,
-		"OverlayIconName": {"s", ""},
+		"Category":          {"s", "ApplicationStatus"},
+		"Id":                {"s", sanitizeSNIID(title)},
+		"Title":             {"s", title},
+		"Status":            {"s", "Active"},
+		"WindowId":          {"u", uint32(0)},
+		"IconName":          {"s", ""},
+		"IconPixmap":        pixmaps,
+		"OverlayIconName":   {"s", ""},
 		"AttentionIconName": {"s", ""},
-		"ToolTip":        {"(sa(iiay)ss)", []any{"", []any{}, title, tooltip}},
-		"ItemIsMenu":     {"b", opts.OnClick == nil && len(opts.Menu) > 0},
-		"Menu":           {"o", sniMenuPath},
+		"ToolTip":           {"(sa(iiay)ss)", []any{"", []any{}, title, tooltip}},
+		"ItemIsMenu":        {"b", opts.OnClick == nil && len(opts.Menu) > 0},
+		"Menu":              {"o", sniMenuPath},
 	})
 }
 

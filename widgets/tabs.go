@@ -20,6 +20,7 @@ type Tabs struct {
 	core.State
 	Tabs             []Tab
 	SelectedID       string
+	TabBarBottom     bool
 	OnChange         func(string)
 	OnCloseRequest   func(string) bool
 	OnReorder        func(id string, index int)
@@ -32,6 +33,17 @@ type Tabs struct {
 	downX        float32
 	downClose    bool
 	dragged      bool
+	touch        touchScrollController
+}
+
+// SetTabBarBottom places the tab strip at the bottom edge of the Tabs container
+// (common on mobile phones) when bottom is true, or at the top edge when false.
+func (t *Tabs) SetTabBarBottom(bottom bool) {
+	if t.TabBarBottom == bottom {
+		return
+	}
+	t.TabBarBottom = bottom
+	t.InvalidateLayout()
 }
 
 // NewTabs creates a [Tabs] container with initial tabs, active ID, and change callback.

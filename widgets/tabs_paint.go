@@ -6,20 +6,74 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+func (t *Tabs) barHeight() float32 {
+	h := t.headerHeight
+	if h <= 0 {
+		h = 38
+	}
+	if t.Theme().IsMobile() {
+		h = core.MaxFloat32(h, t.Theme().ControlHeight)
+	}
+	return h
+}
+
+func (t *Tabs) headerRect() core.Rect {
+	r := t.Bounds()
+	hh := t.barHeight()
+	if t.TabBarBottom {
+		return core.Rect{X: r.X, Y: r.Y + core.MaxFloat32(0, r.H-hh), W: r.W, H: hh}
+	}
+	return core.Rect{X: r.X, Y: r.Y, W: r.W, H: hh}
+}
+
+func (t *Tabs) contentRect() core.Rect {
+	r := t.Bounds()
+	hh := t.barHeight()
+	if t.TabBarBottom {
+		return core.Rect{X: r.X, Y: r.Y, W: r.W, H: core.MaxFloat32(0, r.H-hh)}
+	}
+	return core.Rect{X: r.X, Y: r.Y + hh, W: r.W, H: core.MaxFloat32(0, r.H-hh)}
+}
+
 func (t *Tabs) tabWidth(tab Tab) float32 {
 	width := float32(50)
 	if tab.NonClosable {
-		width = 26
+		width = 28
+	}
+	if tab.Dirty || tab.HasError {
+		width += 14
 	}
 	return core.MaxFloat32(100, t.MeasureText(tab.Title, font.Spec{Size: t.Theme().FontSize}).X+width+core.IconWidth(tab.Icon))
 }
 
-func (t *Tabs) maxOffset() float32 {
+func (t *Tabs) totalTabsWidth() float32 {
 	width := float32(0)
 	for _, tab := range t.Tabs {
 		width += t.tabWidth(tab)
 	}
-	return core.MaxFloat32(0, width-t.Bounds().W)
+	return width
+}
+
+func (t *Tabs) maxOffset() float32 {
+	return core.MaxFloat32(0, t.totalTabsWidth()-t.Bounds().W)
+}
+
+func (t *Tabs) applyTouchScroll(dx, _ float32) (bool, bool) {
+	before := t.Offset
+	t.Offset = core.ClampFloat32(t.Offset+dx, 0, t.maxOffset())
+	if t.Offset != before {
+		t.InvalidatePaint()
+		return true, false
+	}
+	return false, false
+}
+
+func (t *Tabs) StepSmoothScroll(dt float64) bool {
+	anim, dirty := t.touch.Step(dt, t.maxOffset() > 0.5, false, t.applyTouchScroll)
+	if dirty {
+		t.InvalidatePaint()
+	}
+	return anim
 }
 
 // ScrollTo makes a tab's header visible in the current viewport.
@@ -37,14 +91,11 @@ func (t *Tabs) ScrollTo(id string) {
 }
 
 func (t *Tabs) Measure(c core.Constraints) core.Vec2 {
-	width := float32(0)
-	for _, tab := range t.Tabs {
-		width += t.tabWidth(tab)
-	}
-	size := core.Vec2{X: core.MaxFloat32(120, width), Y: t.headerHeight}
+	hh := t.barHeight()
+	size := core.Vec2{X: core.MaxFloat32(120, t.totalTabsWidth()), Y: hh}
 	childC := c
 	if childC.HasMaxY() {
-		childC.Max.Y = core.MaxFloat32(0, childC.Max.Y-t.headerHeight)
+		childC.Max.Y = core.MaxFloat32(0, childC.Max.Y-hh)
 		childC.Min.Y = core.MinFloat32(childC.Min.Y, childC.Max.Y)
 	}
 	for _, tab := range t.Tabs {
@@ -60,19 +111,21 @@ func (t *Tabs) Measure(c core.Constraints) core.Vec2 {
 func (t *Tabs) Arrange(r core.Rect) {
 	t.SetBounds(r)
 	t.Offset = core.ClampFloat32(t.Offset, 0, t.maxOffset())
+	content := t.contentRect()
 	for _, tab := range t.Tabs {
 		if tab.ID == t.SelectedID && tab.Content != nil {
-			tab.Content.Arrange(core.Rect{X: r.X, Y: r.Y + t.headerHeight, W: r.W, H: core.MaxFloat32(0, r.H-t.headerHeight)})
+			tab.Content.Arrange(content)
 		}
 	}
 }
 
 func (t *Tabs) tabAt(x float32) (int, core.Rect) {
-	left := t.Bounds().X - t.Offset
+	header := t.headerRect()
+	left := header.X - t.Offset
 	for i, tab := range t.Tabs {
 		w := t.tabWidth(tab)
-		rect := core.Rect{X: left, Y: t.Bounds().Y, W: w, H: t.headerHeight}
-		if x >= left && x < left+w && x >= t.Bounds().X && x < t.Bounds().X+t.Bounds().W {
+		rect := core.Rect{X: left, Y: header.Y, W: w, H: header.H}
+		if x >= left && x < left+w && x >= header.X && x < header.X+header.W {
 			return i, rect
 		}
 		left += w
@@ -81,14 +134,14 @@ func (t *Tabs) tabAt(x float32) (int, core.Rect) {
 }
 
 func (t *Tabs) Paint(c *core.Canvas) {
-	header := core.Rect{X: t.Bounds().X, Y: t.Bounds().Y, W: t.Bounds().W, H: t.headerHeight}
+	header := t.headerRect()
 	c.Rect(header, c.Theme().Header)
 	c.PushClip(header)
-	x := t.Bounds().X - t.Offset
+	x := header.X - t.Offset
 	for _, tab := range t.Tabs {
 		width := t.tabWidth(tab)
-		r := core.Rect{X: x, Y: t.Bounds().Y, W: width, H: t.headerHeight}
-		if r.X+r.W <= t.Bounds().X || r.X >= t.Bounds().X+t.Bounds().W {
+		r := core.Rect{X: x, Y: header.Y, W: width, H: header.H}
+		if r.X+r.W <= header.X || r.X >= header.X+header.W {
 			x += width
 			continue
 		}
@@ -98,7 +151,11 @@ func (t *Tabs) Paint(c *core.Canvas) {
 			if tab.HasError {
 				indicatorColor = c.Theme().Danger
 			}
-			c.Rect(core.Rect{X: x, Y: r.Y + r.H - 3, W: width, H: 3}, indicatorColor)
+			indY := r.Y + r.H - 3
+			if t.TabBarBottom {
+				indY = r.Y
+			}
+			c.Rect(core.Rect{X: x, Y: indY, W: width, H: 3}, indicatorColor)
 		}
 		left := r.X + 10
 		if tab.Icon != nil {
@@ -128,11 +185,19 @@ func (t *Tabs) Paint(c *core.Canvas) {
 		}
 		x += width
 	}
+	t.touch.PaintScrollbars(c, header, t.Offset, t.totalTabsWidth(), 0, 0)
 	c.PopClip()
 }
 
 func (t *Tabs) Handle(e core.Event) bool {
-	inHeader := t.Bounds().Contains(e.X, e.Y) && e.Y < t.Bounds().Y+t.headerHeight
+	inHeader := t.headerRect().Contains(e.X, e.Y)
+	if e.PointerKind == core.PointerTouch && (inHeader || t.touch.IsDragging() || t.touch.IsFlinging()) {
+		if consumed, suppressTap := t.touch.HandleTouch(t, t.Manager(), e, t.maxOffset() > 0.5, false, t.applyTouchScroll); consumed || suppressTap {
+			t.downID = ""
+			t.dragged = false
+			return true
+		}
+	}
 	switch e.Type {
 	case core.PointerDown:
 		if t.OnFocus != nil && t.Bounds().Contains(e.X, e.Y) {
@@ -166,7 +231,7 @@ func (t *Tabs) Handle(e core.Event) bool {
 			}
 		}
 	case core.PointerMove:
-		if t.downID != "" && t.Pressed() && !t.downClose {
+		if e.PointerKind != core.PointerTouch && t.downID != "" && t.Pressed() && !t.downClose {
 			if e.X < t.downX-5 || e.X > t.downX+5 {
 				t.dragged = true
 			}
@@ -201,6 +266,7 @@ func (t *Tabs) Handle(e core.Event) bool {
 		}
 	case core.PointerScroll:
 		if inHeader {
+			t.touch.Cancel()
 			delta := e.Scroll.X
 			if delta == 0 {
 				delta = e.Scroll.Y

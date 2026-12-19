@@ -57,6 +57,8 @@ type State struct {
 	minimum      Vec2
 	maximum      Vec2
 	margin       Insets
+	hitPadding   Insets
+	minHitSize   Vec2
 	offset       Vec2
 	anchor       Anchor
 	flex         float32

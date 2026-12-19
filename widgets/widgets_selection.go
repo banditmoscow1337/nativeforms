@@ -60,6 +60,7 @@ func NewCheckbox(text string, checked bool, onChange func(bool)) *Checkbox {
 	c := &Checkbox{Text: text, Checked: checked, OnChange: onChange}
 	c.Init(c)
 	c.SetFocusable(true)
+	c.SetMinHitSize(core.Vec2{X: 44, Y: 44})
 	return c
 }
 
@@ -161,6 +162,7 @@ func NewRadioGroup(options []RadioOption, selected string, onChange func(string)
 	r.Init(r)
 	r.SetFocusable(true)
 	r.SetClip(true)
+	r.SetMinHitSize(core.Vec2{X: 44, Y: 44})
 	return r
 }
 
@@ -222,12 +224,15 @@ func (r *RadioGroup) Handle(e core.Event) bool {
 	if e.Type == core.PointerDown && e.Button == core.MouseLeft {
 		return true
 	}
-	if e.Type == core.PointerUp && e.Button == core.MouseLeft && r.Pressed() && r.Bounds().Contains(e.X, e.Y) {
-		i := int((e.Y - r.Bounds().Y) / r.Theme().ControlHeight)
-		if i >= 0 && i < len(r.Options) {
-			r.SetSelected(r.Options[i].ID)
-			return true
+	if e.Type == core.PointerUp && e.Button == core.MouseLeft && r.Pressed() && r.HitContains(e.X, e.Y) {
+		i := int((e.Y - r.Bounds().Y) / core.MaxFloat32(1, r.Theme().ControlHeight))
+		if i < 0 {
+			i = 0
+		} else if i >= len(r.Options) {
+			i = len(r.Options) - 1
 		}
+		r.SetSelected(r.Options[i].ID)
+		return true
 	}
 	if e.Type == core.KeyDown && (e.Key == core.KeyDownArrow || e.Key == core.KeyUpArrow) {
 		i := 0
@@ -354,6 +359,10 @@ func (c *ComboBox) open() bool {
 			m.SetActiveIndex(i)
 			break
 		}
+	}
+	if c.Manager().IsCompactViewport() {
+		c.Manager().OpenBottomSheet(m, 0)
+		return true
 	}
 	c.Manager().OpenPopup(m, core.Rect{X: c.Bounds().X, Y: c.Bounds().Y + c.Bounds().H, W: c.Bounds().W}, false)
 	return true

@@ -62,6 +62,7 @@ type OutputPanel struct {
 	scrollDrag      bool
 	scrollDragOff   float32
 	scrollHover     bool
+	touch           touchScrollController
 
 	selAnchor    OutputTextPos
 	selCaret     OutputTextPos

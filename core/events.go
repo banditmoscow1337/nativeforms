@@ -15,6 +15,8 @@ const (
 	CompositionStart
 	CompositionUpdate
 	CompositionEnd
+	PointerCancel
+	LongPress
 )
 
 // Key represents a platform-independent logical keyboard key.
@@ -97,6 +99,7 @@ const (
 	KeyComma
 	KeyPeriod
 	KeySlash
+	KeyBack
 )
 
 // MouseButton identifies a pointer button for press and release events.
@@ -108,12 +111,24 @@ const (
 	MouseMiddle
 )
 
+// PointerKind distinguishes mouse, touch, and stylus pointer input.
+// The zero value is PointerMouse to preserve desktop backward compatibility.
+type PointerKind uint8
+
+const (
+	PointerMouse PointerKind = iota
+	PointerTouch
+	PointerStylus
+)
+
 // Event carries pointer, keyboard, scroll, focus, or IME input data.
 type Event struct {
 	Type                                 EventType
 	Key                                  Key
 	Repeat                               bool
 	Button                               MouseButton
+	PointerKind                          PointerKind
+	PointerID                            int32
 	X                                    float32
 	Y                                    float32
 	Scroll                               Vec2
@@ -127,7 +142,8 @@ type Event struct {
 
 func (event Event) IsPointer() bool {
 	return event.Type == PointerMove || event.Type == PointerDown ||
-		event.Type == PointerUp || event.Type == PointerScroll
+		event.Type == PointerUp || event.Type == PointerScroll ||
+		event.Type == PointerCancel || event.Type == LongPress
 }
 
 const (
