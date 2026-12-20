@@ -12,6 +12,7 @@ import (
 // CommandKind identifies the primitive operation stored in a [DrawCommand].
 type CommandKind uint8
 
+// Primitive [CommandKind] values emitted into [Frame.Commands].
 const (
 	CommandQuad CommandKind = iota
 	CommandLine
@@ -23,6 +24,7 @@ const (
 // ImageFilter selects texture sampling behavior for drawn images.
 type ImageFilter uint8
 
+// Supported [ImageFilter] sampling modes for [Canvas.Image].
 const (
 	FilterNearest ImageFilter = iota
 	FilterBilinear
@@ -60,10 +62,13 @@ func NewCanvas(commands *[]DrawCommand, clip Rect, theme *Theme, fonts *font.Con
 	return Canvas{commands: commands, clips: []Rect{clip}, theme: theme, fonts: fonts}
 }
 
+// Theme returns the active [Theme] for the current frame.
 func (canvas *Canvas) Theme() *Theme { return canvas.theme }
 
+// Fonts returns the [font.Context] used for text layout and glyph masks.
 func (canvas *Canvas) Fonts() *font.Context { return canvas.fonts }
 
+// MeasureText measures the width and height of text using spec.
 func (canvas *Canvas) MeasureText(text string, spec font.Spec) Vec2 {
 	if canvas.fonts != nil {
 		if spec.Scale <= 0 && canvas.displayScale > 0 {
@@ -76,9 +81,10 @@ func (canvas *Canvas) MeasureText(text string, spec font.Spec) Vec2 {
 	return Vec2{X: w, Y: h}
 }
 
+// TextStyled paints single- or multi-line text inside bounds with spec, align, and tint.
 func (canvas *Canvas) TextStyled(text string, bounds Rect, spec font.Spec, align TextAlign, tint Color) {
 	if canvas.fonts == nil {
-		canvas.Text(text, bounds, spec.Size, align, tint)
+		canvas.textFallback(text, bounds, spec.Size, align, tint, spec.Strikethrough)
 		return
 	}
 	if bounds.Empty() || tint.A <= 0 {
@@ -103,7 +109,7 @@ func (canvas *Canvas) TextStyled(text string, bounds Rect, spec font.Spec, align
 		if line.Height() > bounds.H {
 			y = bounds.Y
 		}
-		canvas.paintTextLine(line, bounds, align, tint, y)
+		canvas.paintTextLine(line, bounds, align, tint, y, spec)
 		canvas.PopClip()
 		return
 	}
@@ -133,7 +139,7 @@ func (canvas *Canvas) TextStyled(text string, bounds Rect, spec font.Spec, align
 		y = bounds.Y
 	}
 	for _, line := range lines {
-		canvas.paintTextLine(line, bounds, align, tint, y)
+		canvas.paintTextLine(line, bounds, align, tint, y, spec)
 		y += line.Height()
 	}
 	canvas.PopClip()
@@ -151,7 +157,7 @@ func alignLineX(bounds Rect, lineWidth float32, align TextAlign) float32 {
 	return bounds.X
 }
 
-func (canvas *Canvas) paintTextLine(line font.TextLayout, bounds Rect, align TextAlign, tint Color, y float32) {
+func (canvas *Canvas) paintTextLine(line font.TextLayout, bounds Rect, align TextAlign, tint Color, y float32, spec font.Spec) {
 	if canvas.trace != nil {
 		canvas.trace.sample.Glyphs += len(line.Glyphs)
 	}
@@ -197,8 +203,18 @@ func (canvas *Canvas) paintTextLine(line font.TextLayout, bounds Rect, align Tex
 		})
 	}
 	*canvas.commands = cmds
+	if spec.Strikethrough && line.Advance > 0 {
+		ascent := line.Ascent
+		if ascent <= 0 {
+			ascent = spec.Size * 0.85
+		}
+		strikeY := y + ascent - ascent*0.35
+		thickness := MaxFloat32(1, spec.Size/14)
+		canvas.Line(Vec2{X: x, Y: strikeY}, Vec2{X: x + line.Advance, Y: strikeY}, thickness, tint)
+	}
 }
 
+// PushClip intersects rect with the current clip rectangle and pushes it onto the clip stack.
 func (canvas *Canvas) PushClip(rect Rect) {
 	if len(canvas.clips) > 0 {
 		rect = IntersectRect(canvas.clips[len(canvas.clips)-1], rect)
@@ -206,17 +222,21 @@ func (canvas *Canvas) PushClip(rect Rect) {
 	canvas.clips = append(canvas.clips, rect)
 }
 
+// PopClip restores the previous clip rectangle, leaving the root clip intact.
 func (canvas *Canvas) PopClip() {
 	if len(canvas.clips) > 1 {
 		canvas.clips = canvas.clips[:len(canvas.clips)-1]
 	}
 }
 
+// Rect fills rect with tint.
 func (canvas *Canvas) Rect(rect Rect, tint Color) {
 	const uv = 0.5 / font.AtlasSize
 	canvas.quad(rect, Rect{X: uv, Y: uv}, tint)
 }
 
+// RoundedRect fills rect with corner radius and tint, falling back to [Canvas.Rect]
+// when radius is non-positive.
 func (canvas *Canvas) RoundedRect(rect Rect, radius float32, tint Color) {
 	if radius <= 0 {
 		canvas.Rect(rect, tint)
@@ -235,6 +255,7 @@ func (canvas *Canvas) RoundedRect(rect Rect, radius float32, tint Color) {
 	})
 }
 
+// RoundedBorder strokes the perimeter of rect with corner radius, stroke width, and tint.
 func (canvas *Canvas) RoundedBorder(rect Rect, radius, width float32, tint Color) {
 	if width <= 0 || rect.Empty() || tint.A <= 0 {
 		return
@@ -258,6 +279,8 @@ func (canvas *Canvas) RoundedBorder(rect Rect, radius, width float32, tint Color
 	})
 }
 
+// Image draws resource into dest from source (defaulting to the full image when
+// source is zero), multiplied by tint and sampled with filter.
 func (canvas *Canvas) Image(resource *ImageResource, dest, source Rect, tint Color, filter ImageFilter) {
 	if resource == nil || dest.Empty() || tint.A <= 0 || len(canvas.clips) == 0 {
 		return
@@ -290,6 +313,7 @@ func (canvas *Canvas) Image(resource *ImageResource, dest, source Rect, tint Col
 	})
 }
 
+// Border strokes a sharp-cornered rectangular border of width inside rect.
 func (canvas *Canvas) Border(rect Rect, width float32, tint Color) {
 	if width <= 0 || rect.Empty() {
 		return
@@ -358,6 +382,7 @@ func (canvas *Canvas) Checkerboard(rect Rect, cellSize float32, c1, c2 Color) {
 	}
 }
 
+// Line draws a clipped line segment from from to to with stroke width and tint.
 func (canvas *Canvas) Line(from, to Vec2, width float32, tint Color) {
 	if width <= 0 || tint.A <= 0 || len(canvas.clips) == 0 {
 		return

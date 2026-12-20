@@ -11,6 +11,7 @@ import (
 // Layout and Paint, and font.TextLayout is a subset of Paint.
 type FramePhase uint8
 
+// Pipeline stages recorded by [FrameTrace.Record].
 const (
 	PhaseBuild FramePhase = iota
 	PhaseLayout
@@ -46,6 +47,8 @@ type RenderStats struct {
 	UploadBytes                                           int64
 }
 
+// RecordRenderStats accumulates native GPU submission metrics into trace.
+// It is a no-op when trace is nil or already finished.
 func (trace *FrameTrace) RecordRenderStats(stats RenderStats) {
 	if trace == nil || trace.finished {
 		return

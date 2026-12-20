@@ -13,6 +13,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/render"
 )
 
+// WaylandOptions configures a native Wayland [WaylandWindow] created by [NewWayland].
 type WaylandOptions struct {
 	Title              string
 	Width, Height      int
@@ -25,6 +26,8 @@ type WaylandOptions struct {
 	Graphics           render.Kind
 }
 
+// WaylandWindow hosts a [github.com/banditmoscow1337/nativeforms/core.Manager]
+// over the Wayland xdg-shell wire protocol.
 type WaylandWindow struct {
 	Manager                                                              *ui.Manager
 	app                                                                  *App
@@ -70,6 +73,8 @@ type WaylandWindow struct {
 	receivingDrag                                                        bool
 }
 
+// NewWayland creates a [WaylandWindow] bound to manager without connecting to
+// the compositor until added to an [App] or started with [WaylandWindow.Run].
 func NewWayland(manager *ui.Manager, options WaylandOptions) *WaylandWindow {
 	return &WaylandWindow{Manager: manager, Options: options}
 }
@@ -92,6 +97,7 @@ func (w *WaylandWindow) applyDecorationMode() {
 	_ = w.wire.send(w.surface, 6, nil)
 }
 
+// SetFrameless toggles client-side/frameless decoration mode on w via zxdg_toplevel_decoration.
 func (w *WaylandWindow) SetFrameless(frameless bool) {
 	if w == nil {
 		return
@@ -105,6 +111,7 @@ func (w *WaylandWindow) SetFrameless(frameless bool) {
 	}
 }
 
+// Frameless reports whether w is configured without server-side window chrome.
 func (w *WaylandWindow) Frameless() bool {
 	if w == nil {
 		return false
@@ -112,6 +119,7 @@ func (w *WaylandWindow) Frameless() bool {
 	return w.Options.Frameless
 }
 
+// SetWindowControls toggles server-side titlebar controls on w.
 func (w *WaylandWindow) SetWindowControls(visible bool) {
 	if w == nil {
 		return
@@ -125,6 +133,7 @@ func (w *WaylandWindow) SetWindowControls(visible bool) {
 	}
 }
 
+// WindowControlsVisible reports whether server-side titlebar controls are visible.
 func (w *WaylandWindow) WindowControlsVisible() bool {
 	if w == nil {
 		return false
@@ -132,6 +141,7 @@ func (w *WaylandWindow) WindowControlsVisible() bool {
 	return !w.Options.HideWindowControls && !w.Options.Frameless
 }
 
+// Minimize requests that the Wayland compositor minimize w via xdg_toplevel.set_minimized.
 func (w *WaylandWindow) Minimize() {
 	if w == nil || w.app == nil {
 		return
@@ -143,6 +153,7 @@ func (w *WaylandWindow) Minimize() {
 	})
 }
 
+// Maximize requests that the Wayland compositor maximize w via xdg_toplevel.set_maximized.
 func (w *WaylandWindow) Maximize() {
 	if w == nil || w.app == nil {
 		return
@@ -171,6 +182,31 @@ func (w *WaylandWindow) SetSize(width, height int) error {
 	return nil
 }
 
+// SetPosition is a no-op on Wayland, where compositors own window placement.
+func (w *WaylandWindow) SetPosition(_, _ int) {}
+
+// SetMinSize requests a minimum logical surface size from the compositor.
+func (w *WaylandWindow) SetMinSize(width, height int) {
+	if w == nil {
+		return
+	}
+	if width < 0 {
+		width = 0
+	}
+	if height < 0 {
+		height = 0
+	}
+	if w.app != nil {
+		w.app.Post(func() {
+			if w.wire != nil && w.toplevel != 0 && !w.closing.Load() {
+				args := append(wlWord(uint32(width)), wlWord(uint32(height))...)
+				_ = w.wire.send(w.toplevel, 8, args) // xdg_toplevel.set_min_size
+			}
+		})
+	}
+}
+
+// Capabilities reports the live desktop features supported by w's compositor session.
 func (w *WaylandWindow) Capabilities() platform.Capabilities {
 	c := WaylandCapabilities()
 	c.Clipboard = w.dataDevice != 0
@@ -180,6 +216,8 @@ func (w *WaylandWindow) Capabilities() platform.Capabilities {
 	return c
 }
 
+// Close programmatically marks w for shutdown and wakes its [App] loop, bypassing
+// OnCloseRequest. It is safe to call from any goroutine.
 func (w *WaylandWindow) Close() {
 	if w == nil {
 		return
@@ -190,7 +228,10 @@ func (w *WaylandWindow) Close() {
 	}
 }
 
+// Show maps w by committing its surface to request a fresh configure event.
 func (w *WaylandWindow) Show() { w.setVisible(true) }
+
+// Hide unmaps w by attaching a null buffer without destroying its xdg_surface role.
 func (w *WaylandWindow) Hide() { w.setVisible(false) }
 func (w *WaylandWindow) setVisible(visible bool) {
 	if w == nil {
@@ -239,6 +280,7 @@ func (w *WaylandWindow) closeAction() {
 	applyCloseDecision(decision, w.app, w.Hide, w.Close)
 }
 
+// Run starts a single-window Linux [App] loop for w and returns when the window closes.
 func (w *WaylandWindow) Run() error {
 	a := NewApp()
 	a.autoQuit = true

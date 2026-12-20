@@ -15,6 +15,8 @@ type Shortcut struct {
 	Action       func()
 }
 
+// AddShortcut registers a keyboard [Shortcut] and returns its [ShortcutID],
+// or 0 if Action is nil or Key is [KeyUnknown].
 func (manager *Manager) AddShortcut(shortcut Shortcut) ShortcutID {
 	if shortcut.Action == nil || shortcut.Key == KeyUnknown {
 		return 0
@@ -27,6 +29,7 @@ func (manager *Manager) AddShortcut(shortcut Shortcut) ShortcutID {
 	return manager.nextShortcut
 }
 
+// RemoveShortcut unregisters the keyboard shortcut identified by id.
 func (manager *Manager) RemoveShortcut(id ShortcutID) { delete(manager.shortcuts, id) }
 
 func (manager *Manager) handleShortcut(event Event, scope Component) bool {

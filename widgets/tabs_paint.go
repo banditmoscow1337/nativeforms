@@ -68,6 +68,7 @@ func (t *Tabs) applyTouchScroll(dx, _ float32) (bool, bool) {
 	return false, false
 }
 
+// StepSmoothScroll advances horizontal touch-scroll momentum on the tab strip by dt seconds.
 func (t *Tabs) StepSmoothScroll(dt float64) bool {
 	anim, dirty := t.touch.Step(dt, t.maxOffset() > 0.5, false, t.applyTouchScroll)
 	if dirty {
@@ -90,6 +91,7 @@ func (t *Tabs) ScrollTo(id string) {
 	}
 }
 
+// Measure computes the tab strip and active content size under c; implements [core.Component].
 func (t *Tabs) Measure(c core.Constraints) core.Vec2 {
 	hh := t.barHeight()
 	size := core.Vec2{X: core.MaxFloat32(120, t.totalTabsWidth()), Y: hh}
@@ -108,6 +110,7 @@ func (t *Tabs) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&t.State, size, c)
 }
 
+// Arrange positions the active tab content within r and clamps strip scroll offset; implements [core.Component].
 func (t *Tabs) Arrange(r core.Rect) {
 	t.SetBounds(r)
 	t.Offset = core.ClampFloat32(t.Offset, 0, t.maxOffset())
@@ -133,6 +136,7 @@ func (t *Tabs) tabAt(x float32) (int, core.Rect) {
 	return -1, core.Rect{}
 }
 
+// Paint draws the tab strip, selection indicator, icons, dirty/error dots, and close buttons; implements [core.Component].
 func (t *Tabs) Paint(c *core.Canvas) {
 	header := t.headerRect()
 	c.Rect(header, c.Theme().Header)
@@ -189,6 +193,7 @@ func (t *Tabs) Paint(c *core.Canvas) {
 	c.PopClip()
 }
 
+// Handle processes tab selection, close clicks, drag-reordering, context menus, and strip scrolling; implements [core.Component].
 func (t *Tabs) Handle(e core.Event) bool {
 	inHeader := t.headerRect().Contains(e.X, e.Y)
 	if e.PointerKind == core.PointerTouch && (inHeader || t.touch.IsDragging() || t.touch.IsFlinging()) {
@@ -282,4 +287,5 @@ func (t *Tabs) Handle(e core.Event) bool {
 	return t.State.Handle(e)
 }
 
+// Count returns the number of tabs in the strip.
 func (t *Tabs) Count() int { return len(t.Tabs) }

@@ -2,6 +2,8 @@ package font
 
 import "unicode"
 
+// PreviousGrapheme returns the rune index of the grapheme cluster boundary
+// preceding at (clamped to [0, len(r)]).
 func PreviousGrapheme(r []rune, at int) int {
 	at = min(max(at, 0), len(r))
 	for i := at - 1; i >= 0; i-- {
@@ -11,6 +13,9 @@ func PreviousGrapheme(r []rune, at int) int {
 	}
 	return 0
 }
+
+// NextGrapheme returns the rune index of the grapheme cluster boundary
+// following at (clamped to [0, len(r)]).
 func NextGrapheme(r []rune, at int) int {
 	at = min(max(at, 0), len(r))
 	for i := at + 1; i < len(r); i++ {
@@ -20,6 +25,9 @@ func NextGrapheme(r []rune, at int) int {
 	}
 	return len(r)
 }
+
+// NearestGrapheme returns at if it is a grapheme cluster boundary, or the
+// preceding boundary otherwise.
 func NearestGrapheme(r []rune, at int) int {
 	if at <= 0 {
 		return 0
@@ -33,6 +41,7 @@ func NearestGrapheme(r []rune, at int) int {
 	return PreviousGrapheme(r, at)
 }
 
+// GraphemeBreak reports whether index i in r is a Unicode grapheme cluster boundary.
 func GraphemeBreak(r []rune, i int) bool {
 	if i <= 0 || i >= len(r) {
 		return true

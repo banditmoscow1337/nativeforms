@@ -116,6 +116,7 @@ func drawSquigglyUnderline(c *core.Canvas, x1, x2, y float32, color core.Color) 
 	}
 }
 
+// Paint draws visible syntax-highlighted lines, diagnostics, gutter markers, caret, selection, and scrollbars; implements [core.Component].
 func (e *CodeEditor) Paint(c *core.Canvas) {
 	e.syncDocument()
 	if e.Bounds().Empty() {

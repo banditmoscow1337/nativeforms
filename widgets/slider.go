@@ -37,6 +37,7 @@ func NewSlider(text string, minimum, maximum, value, step float32, onChange func
 	return slider
 }
 
+// SetText updates the slider label and invalidates layout.
 func (slider *Slider) SetText(text string) {
 	if slider.Text == text {
 		return
@@ -45,6 +46,7 @@ func (slider *Slider) SetText(text string) {
 	slider.InvalidateLayout()
 }
 
+// MeasureTextSize returns the intrinsic slider size for its label and value; implements [core.TextSizeMeasurer].
 func (slider *Slider) MeasureTextSize() core.Vec2 {
 	theme := slider.State.Theme()
 	spec := font.Spec{Size: theme.FontSize}
@@ -55,6 +57,7 @@ func (slider *Slider) MeasureTextSize() core.Vec2 {
 	return core.Vec2{X: width, Y: height}
 }
 
+// Measure computes the slider size under constraints; implements [core.Component].
 func (slider *Slider) Measure(constraints core.Constraints) core.Vec2 {
 	if slider.AutoSize() {
 		return core.MeasureWithState(&slider.State, slider.MeasureTextSize(), constraints)
@@ -122,6 +125,7 @@ func (slider *Slider) formattedValue() string {
 	return fmt.Sprintf("%.2f", slider.Value)
 }
 
+// Paint draws the slider background, label, formatted value, track, and thumb; implements [core.Component].
 func (slider *Slider) Paint(canvas *core.Canvas) {
 	if slider.Bounds().Empty() {
 		return
@@ -191,6 +195,7 @@ func (slider *Slider) updateFromPointer(x float32) {
 	slider.SetValue(minimum + (maximum-minimum)*fraction)
 }
 
+// Handle processes pointer dragging and keyboard value adjustments; implements [core.Component].
 func (slider *Slider) Handle(event core.Event) bool {
 	if !slider.Enabled() {
 		return false

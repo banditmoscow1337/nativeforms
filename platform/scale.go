@@ -14,6 +14,8 @@ func LogicalSize(pixels int, scale float32) int {
 	return int(math.Ceil(float64(pixels) / float64(scale)))
 }
 
+// PixelSize converts logical display units to rounded physical pixels at scale,
+// clamping invalid scales to 1 and returning 0 for non-positive sizes.
 func PixelSize(logical int, scale float32) int {
 	if logical <= 0 {
 		return 0

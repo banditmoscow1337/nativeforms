@@ -92,6 +92,7 @@ type State struct {
 	accessibility    AccessibilityInfo
 }
 
+// UIState returns state itself, implementing [Component].
 func (state *State) UIState() *State { return state }
 
 // Init binds the embedded State to its owning Component.
@@ -130,6 +131,7 @@ func (state *State) ChildrenSlice() []Component { return state.children }
 // SetChildrenSlice replaces the underlying children slice directly for virtualized containers.
 func (state *State) SetChildrenSlice(children []Component) { state.children = children }
 
+// FontContext returns the owning [Manager]'s font context, or nil if detached.
 func (state *State) FontContext() *font.Context {
 	if state.manager == nil {
 		return nil
@@ -137,6 +139,7 @@ func (state *State) FontContext() *font.Context {
 	return state.manager.FontContext()
 }
 
+// EffectiveFontSpec fills in spec.Scale from the owning [Manager] when unset.
 func (state *State) EffectiveFontSpec(spec font.Spec) font.Spec {
 	if spec.Scale <= 0 && state.manager != nil {
 		if s := state.manager.EffectiveScale(); s > 0 {
@@ -146,6 +149,7 @@ func (state *State) EffectiveFontSpec(spec font.Spec) font.Spec {
 	return spec
 }
 
+// TextWidth measures the single-line advance width of text using spec.
 func (state *State) TextWidth(text string, spec font.Spec) float32 {
 	if fonts := state.FontContext(); fonts != nil {
 		return fonts.Advance(text, state.EffectiveFontSpec(spec))
@@ -153,6 +157,7 @@ func (state *State) TextWidth(text string, spec font.Spec) float32 {
 	return font.MeasureTextLine(text, spec.Size)
 }
 
+// MeasureText measures the width and height of text using spec.
 func (state *State) MeasureText(text string, spec font.Spec) Vec2 {
 	if fonts := state.FontContext(); fonts != nil {
 		w, h := fonts.Measure(text, state.EffectiveFontSpec(spec))
@@ -162,6 +167,7 @@ func (state *State) MeasureText(text string, spec font.Spec) Vec2 {
 	return Vec2{X: w, Y: h}
 }
 
+// CaretX returns the horizontal caret offset at rune index in text.
 func (state *State) CaretX(text string, spec font.Spec, index int) float32 {
 	if fonts := state.FontContext(); fonts != nil {
 		return fonts.CaretX(text, state.EffectiveFontSpec(spec), index)
@@ -169,6 +175,7 @@ func (state *State) CaretX(text string, spec font.Spec, index int) float32 {
 	return font.TextCaretX(text, spec.Size, index)
 }
 
+// CaretPositions returns horizontal caret offsets for every rune boundary in text.
 func (state *State) CaretPositions(text string, spec font.Spec) []float32 {
 	if fonts := state.FontContext(); fonts != nil {
 		return fonts.LayoutSharedCarets(text, state.EffectiveFontSpec(spec)).Carets
@@ -176,6 +183,7 @@ func (state *State) CaretPositions(text string, spec font.Spec) []float32 {
 	return font.TextCaretPositions(text, spec.Size)
 }
 
+// CaretPositionsInto writes horizontal caret offsets for text into dst and returns the slice.
 func (state *State) CaretPositionsInto(text string, spec font.Spec, dst []float32) []float32 {
 	if fonts := state.FontContext(); fonts != nil {
 		return fonts.CaretPositionsInto(text, state.EffectiveFontSpec(spec), dst)
@@ -183,6 +191,7 @@ func (state *State) CaretPositionsInto(text string, spec font.Spec, dst []float3
 	return font.TextCaretPositionsInto(text, spec.Size, dst)
 }
 
+// WrapText wraps text to fit within width logical pixels using spec.
 func (state *State) WrapText(text string, width float32, spec font.Spec) string {
 	if state.FontContext() != nil {
 		return font.WrapTextWith(text, width, spec.Size, func(s string, _ float32) float32 { return state.TextWidth(s, spec) })
@@ -190,6 +199,7 @@ func (state *State) WrapText(text string, width float32, spec font.Spec) string 
 	return font.WrapText(text, width, spec.Size)
 }
 
+// EllipsizeText truncates single-line text with an ellipsis to fit within width.
 func (state *State) EllipsizeText(text string, width float32, spec font.Spec) string {
 	if fonts := state.FontContext(); fonts != nil {
 		return fonts.Ellipsize(text, width, state.EffectiveFontSpec(spec))
@@ -197,13 +207,23 @@ func (state *State) EllipsizeText(text string, width float32, spec font.Spec) st
 	return font.EllipsizeTextWith(text, width, func(s string) float32 { return font.MeasureTextLine(s, spec.Size) }, "…")
 }
 
+// TruncateLines wraps and truncates text to at most maxLines lines within width.
+func (state *State) TruncateLines(text string, width float32, maxLines int, ellipsis bool, spec font.Spec) string {
+	return TruncateLines(text, width, maxLines, ellipsis, state.EffectiveFontSpec(spec), state.FontContext())
+}
+
+// Measure computes the component's size under constraints using [MeasureWithState].
 func (state *State) Measure(constraints Constraints) Vec2 {
 	return MeasureWithState(state, state.preferred, constraints)
 }
 
-func (state *State) Arrange(rect Rect)    { state.rect = rect }
+// Arrange stores rect as the component's arranged bounds.
+func (state *State) Arrange(rect Rect) { state.rect = rect }
+
+// Paint is the default no-op [Component.Paint] implementation.
 func (state *State) Paint(canvas *Canvas) {}
 
+// Handle dispatches event to the custom event handler or opens the context menu on right-click.
 func (state *State) Handle(event Event) bool {
 	if state.onEvent != nil && state.onEvent(event) {
 		return true
@@ -239,6 +259,7 @@ func (state *State) ContextMenuBuilder() func(x, y float32) []MenuItem {
 	return state.contextMenuFunc
 }
 
+// BuildContextMenuItems returns the dynamic or static context menu items for (x, y).
 func (state *State) BuildContextMenuItems(x, y float32) []MenuItem {
 	if state.contextMenuFunc != nil {
 		return state.contextMenuFunc(x, y)
@@ -258,6 +279,8 @@ func (state *State) OpenContextMenuAt(x, y float32) bool {
 	return state.manager.OpenContextMenu(items, x, y) != 0
 }
 
+// Add appends children to state, reparenting them if needed, propagating theme
+// and locale, and invalidating layout. Nil or cyclic children are ignored.
 func (state *State) Add(children ...Component) {
 	for _, child := range children {
 		if child == nil || child.UIState() == state || ComponentContainsState(child, state) {
@@ -285,6 +308,8 @@ func (state *State) Add(children ...Component) {
 	state.InvalidateLayout()
 }
 
+// ComponentContainsState reports whether target is component's own [State] or
+// belongs to any descendant of component.
 func ComponentContainsState(component Component, target *State) bool {
 	if component == nil {
 		return false
@@ -301,6 +326,8 @@ func ComponentContainsState(component Component, target *State) bool {
 	return false
 }
 
+// Remove detaches child from state, clears subtree interaction state, and
+// invalidates layout, returning true if child was found.
 func (state *State) Remove(child Component) bool {
 	for index, candidate := range state.children {
 		if child == nil || candidate.UIState() != child.UIState() {
@@ -319,6 +346,8 @@ func (state *State) Remove(child Component) bool {
 	return false
 }
 
+// ClearChildren detaches all direct children from state, clears their
+// interaction state, and invalidates layout.
 func (state *State) ClearChildren() {
 	children := state.children
 	state.children = nil
@@ -333,6 +362,7 @@ func (state *State) ClearChildren() {
 	state.InvalidateLayout()
 }
 
+// Children returns a shallow copy of state's direct children.
 func (state *State) Children() []Component {
 	return append([]Component(nil), state.children...)
 }

@@ -50,6 +50,7 @@ func (m *Menu) hasIconsOrChecks() bool {
 	return false
 }
 
+// Measure implements [Component], sizing the menu to fit its widest item and visible rows.
 func (m *Menu) Measure(c Constraints) Vec2 {
 	w := float32(140)
 	if m.autoSize {
@@ -77,10 +78,17 @@ func (m *Menu) Measure(c Constraints) Vec2 {
 	return MeasureWithState(&m.State, Vec2{X: w, Y: float32(rows)*m.Theme().ControlHeight + 8}, c)
 }
 
-func (m *Menu) ActiveIndex() int         { return m.active }
+// ActiveIndex returns the currently highlighted item index, or -1 if none.
+func (m *Menu) ActiveIndex() int { return m.active }
+
+// SetActiveIndex highlights index and marks it to be scrolled into view on next paint.
 func (m *Menu) SetActiveIndex(index int) { m.active = index; m.ensureActiveVisible = true }
-func (m *Menu) FirstVisible() int        { return m.firstVisible }
-func (m *Menu) VisibleRows() int         { return m.visibleRows() }
+
+// FirstVisible returns the index of the topmost visible menu row.
+func (m *Menu) FirstVisible() int { return m.firstVisible }
+
+// VisibleRows returns the number of item rows that fit in the menu viewport.
+func (m *Menu) VisibleRows() int { return m.visibleRows() }
 
 func (m *Menu) visibleRows() int {
 	rows := len(m.Items)
@@ -106,6 +114,7 @@ func (m *Menu) showActive() {
 	m.firstVisible = min(m.firstVisible, max(0, len(m.Items)-rows))
 }
 
+// Paint implements [Component], rendering the opaque menu surface, items, shortcuts, and separators.
 func (m *Menu) Paint(c *Canvas) {
 	if m.ensureActiveVisible {
 		m.showActive()
@@ -170,6 +179,7 @@ func (m *Menu) indexAt(x, y float32) int {
 	return m.firstVisible + row
 }
 
+// Activate triggers the currently active enabled [MenuItem] and closes the menu popup.
 func (m *Menu) Activate() bool { return m.activate() }
 
 func (m *Menu) activate() bool {
@@ -207,6 +217,7 @@ func (m *Menu) selectEnabledFrom(start, step int, wrap bool) {
 	}
 }
 
+// Handle implements [Component], processing pointer hover/click/scroll and keyboard navigation.
 func (m *Menu) Handle(e Event) bool {
 	switch e.Type {
 	case PointerScroll:
@@ -276,6 +287,7 @@ func (m *Menu) Handle(e Event) bool {
 	return m.State.Handle(e)
 }
 
+// OpenMenu replaces any open non-modal menu with a new [Menu] at bounds.
 func (manager *Manager) OpenMenu(items []MenuItem, bounds Rect) PopupID {
 	for i := len(manager.popups) - 1; i >= 0; i-- {
 		if _, ok := manager.popups[i].content.(*Menu); ok && !manager.popups[i].modal {
@@ -286,10 +298,12 @@ func (manager *Manager) OpenMenu(items []MenuItem, bounds Rect) PopupID {
 	return manager.OpenPopup(m, bounds, false)
 }
 
+// OpenContextMenu opens a non-modal context [Menu] anchored at (x, y).
 func (manager *Manager) OpenContextMenu(items []MenuItem, x, y float32) PopupID {
 	return manager.OpenMenu(items, Rect{X: x, Y: y})
 }
 
+// ApplyLocale translates all menu item labels using lm.
 func (m *Menu) ApplyLocale(lm *LanguageManager) {
 	TranslateMenuItems(m.Items, lm)
 }

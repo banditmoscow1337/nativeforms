@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/banditmoscow1337/nativeforms/core"
 	"github.com/banditmoscow1337/nativeforms/platform/android"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
 )
@@ -20,6 +21,7 @@ func (h *stubHost) ClipboardRead() string                               { return
 func (h *stubHost) ClipboardWrite(string)                               {}
 func (h *stubHost) Haptic(int32)                                        {}
 func (h *stubHost) OpenFileDialog(int32, int32, string)                 {}
+func (h *stubHost) OpenExternal(string, string) error                   { return nil }
 func (h *stubHost) ShapeText(string, float32, float32) []byte           { return nil }
 
 func TestDemoSessionSmoke(t *testing.T) {
@@ -182,6 +184,113 @@ func TestDemoStartupFramingAndPhoneLayoutBounds(t *testing.T) {
 		if b.W <= 0 || b.X+b.W > viewportW {
 			t.Fatalf("profiler.%s overflows 360dp viewport: x=%.1f w=%.1f", name, b.X, b.W)
 		}
+	}
+}
+
+func TestDemoQuickAddHighlightsIMEAndBottomSheet(t *testing.T) {
+	host := &stubHost{}
+	sess, err := NewSession(host)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	defer sess.Close()
+
+	// 1080x2400 at density 3.0 -> 360x800 dp viewport.
+	sess.OnSurfaceCreated(0, 1080, 2400, 3.0)
+	sess.OnInsetsChanged(96, 0, 72, 0, 0)
+	_ = sess.OnFrame(16_000_000)
+
+	sheetContent := ui.NewStack(core.Vertical, 8)
+	sheetContent.Padding = core.All(12)
+
+	quickField := ui.NewTextField("", nil)
+	quickField.Placeholder = "Новая задача..."
+	highlightBg := core.RGBA(70, 140, 255, 70)
+	quickField.OnChange = func(txt string) {
+		if idx := strings.Index(txt, "завтра"); idx >= 0 {
+			prefix := txt[:idx]
+			utf16Start := 0
+			for _, r := range prefix {
+				if r >= 0x10000 {
+					utf16Start += 2
+				} else {
+					utf16Start++
+				}
+			}
+			utf16End := utf16Start + len([]rune("завтра"))
+			rs, re := ui.UTF16SpanToRunes(txt, utf16Start, utf16End)
+			quickField.SetHighlights([]ui.TextHighlightSpan{{
+				Start:      rs,
+				End:        re,
+				Background: highlightBg,
+				Radius:     4,
+			}})
+		}
+	}
+
+	chips := ui.NewWrap(6, 6,
+		ui.NewChip("📅 Завтра", nil),
+		ui.NewChip("🔔 16:00", nil),
+	)
+	btnRow := ui.NewStack(core.Horizontal, 8)
+	cancelBtn := ui.NewButton("Отмена", nil)
+	saveBtn := ui.NewButton("Сохранить", nil)
+	cancelBtn.UIState().SetFlex(1)
+	saveBtn.UIState().SetFlex(1)
+	btnRow.Add(cancelBtn, saveBtn)
+
+	sheetContent.Add(quickField, chips, btnRow)
+	sess.demo.manager.OpenBottomSheet(sheetContent, 320)
+	sess.demo.manager.SetFocus(quickField)
+
+	// Simulate Android IME appearing (900 px = 300 dp) and committing Cyrillic + emoji text.
+	sess.OnInsetsChanged(96, 0, 72, 0, 900)
+	sess.OnCommitText("🚀 Созвон завтра 16:00")
+	_ = sess.OnFrame(32_000_000)
+
+	const imeTopDP = float32(500)
+	if saveBottom := saveBtn.Bounds().Y + saveBtn.Bounds().H; saveBottom > imeTopDP+0.5 {
+		t.Fatalf("BottomSheet Save button overlaps IME: bottom=%.1f, imeTop=%.1f", saveBottom, imeTopDP)
+	}
+	if cancelBottom := cancelBtn.Bounds().Y + cancelBtn.Bounds().H; cancelBottom > imeTopDP+0.5 {
+		t.Fatalf("BottomSheet Cancel button overlaps IME: bottom=%.1f, imeTop=%.1f", cancelBottom, imeTopDP)
+	}
+
+	foundHighlight := false
+	for _, cmd := range sess.demo.manager.Frame().Commands {
+		if cmd.Kind == core.CommandRoundedRect && cmd.Tint == highlightBg && cmd.Rect.W > 0 {
+			foundHighlight = true
+			break
+		}
+	}
+	if !foundHighlight {
+		t.Fatalf("expected Quick-Add TextField highlight capsule in rendered frame commands")
+	}
+
+	sess.OnDeepLink("timegrid://quickadd")
+	if !strings.Contains(sess.demo.deepLinkLabel.Text, "timegrid://quickadd") {
+		t.Fatalf("expected deepLinkLabel updated, got %q", sess.demo.deepLinkLabel.Text)
+	}
+	sess.OnLifecycle(int32(android.LifecycleResumed))
+	sess.OnLifecycle(int32(android.LifecycleTimeZoneChanged))
+	if !strings.Contains(sess.demo.lifecycleLabel.Text, "Lifecycle:") {
+		t.Fatalf("expected lifecycleLabel updated, got %q", sess.demo.lifecycleLabel.Text)
+	}
+	if sess.demo.strikeLabel == nil || !sess.demo.strikeLabel.Font.Strikethrough {
+		t.Fatalf("expected Strikethrough label in android demo")
+	}
+	if sess.demo.clampedLabel == nil || sess.demo.clampedLabel.MaxLines != 2 {
+		t.Fatalf("expected MaxLines(2) label in android demo")
+	}
+	if len(sess.demo.codeEditor.Diagnostics()) < 2 || sess.demo.codeEditor.DebugLine() != 16 {
+		t.Fatalf("expected CodeEditor diagnostics and debug line in android demo")
+	}
+	if sess.demo.swipeCard == nil {
+		t.Fatalf("expected SwipeContainer in android demo")
+	}
+	sess.demo.swipeCard.OnSwipeLeft()
+	if !strings.Contains(sess.demo.swipeStatus.Text, "LEFT") {
+		t.Fatalf("expected SwipeContainer OnSwipeLeft update, got %q", sess.demo.swipeStatus.Text)
 	}
 }
 

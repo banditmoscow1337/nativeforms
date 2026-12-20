@@ -7,10 +7,15 @@ import (
 	"runtime"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/platform"
 )
 
 func newWindow(_ *ui.Manager, _ Options) (Window, error) {
 	return nil, fmt.Errorf("desktop: unsupported target %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
+func openExternal(_ string) error {
+	return platform.ErrUnsupported
 }
 
 type unsupportedApp struct{}
@@ -25,6 +30,8 @@ func (unsupportedApp) Add(Window) error {
 func (unsupportedApp) SetTray(TrayOptions) error {
 	return fmt.Errorf("desktop: unsupported target %s/%s", runtime.GOOS, runtime.GOARCH)
 }
-func (unsupportedApp) RemoveTray() {}
-func (unsupportedApp) Post(func()) {}
-func (unsupportedApp) Quit()       {}
+func (unsupportedApp) RemoveTray()                 {}
+func (unsupportedApp) TrayAnchor() (ui.Rect, bool) { return ui.Rect{}, false }
+func (unsupportedApp) SetTrayTitle(string)         {}
+func (unsupportedApp) Post(func())                 {}
+func (unsupportedApp) Quit()                       {}

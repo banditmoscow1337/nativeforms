@@ -83,12 +83,14 @@ func (f *TextField) selectionHandlePoints() (startTop, startBottom, endTop, endB
 	return startTop, startBottom, endTop, endBottom, true
 }
 
+// CaretRect returns the current caret rectangle in window coordinates; implements [core.TextInputClient].
 func (f *TextField) CaretRect() core.Rect {
 	inner, r, lines, h := f.compositionGeometry()
 	p := f.caretPoint(inner, r, lines, h)
 	return core.Rect{X: p.X, Y: p.Y, W: 2, H: h}
 }
 
+// Baseline returns the distance from the top edge to the first text baseline.
 func (f *TextField) Baseline() float32 {
 	if fonts := f.FontContext(); fonts != nil {
 		return fonts.LayoutShared("", f.EffectiveFontSpec(f.fontSpec())).Ascent + 4
@@ -113,6 +115,7 @@ func (f *TextField) revealCaret(inner core.Rect, p core.Vec2, lineHeight float32
 	}
 }
 
+// Paint draws the field surface, placeholder, highlights, selection, composition underline, text, and caret; implements [core.Component].
 func (f *TextField) Paint(c *core.Canvas) {
 	inner, r, lines, lineHeight := f.compositionGeometry()
 	if !f.Frameless() {
@@ -153,28 +156,88 @@ func (f *TextField) Paint(c *core.Canvas) {
 		}
 		x := inner.X - f.scrollX
 		from, to := max(a, line.start), min(b, line.end)
+		hasLineHighlights := false
+		hasTextColorHighlight := false
+		if len(f.highlights) > 0 && line.start < line.end {
+			for _, h := range f.highlights {
+				if h.Start < line.end && h.End > line.start {
+					hasLineHighlights = true
+					if h.TextColor.A > 0 {
+						hasTextColorHighlight = true
+					}
+				}
+			}
+		}
 		if atlasOnly {
+			lineRunes := r[line.start:line.end]
+			if hasLineHighlights {
+				for _, h := range f.highlights {
+					if h.Background.A == 0 {
+						continue
+					}
+					hFrom, hTo := max(h.Start, line.start), min(h.End, line.end)
+					if hFrom >= hTo {
+						continue
+					}
+					left := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, hFrom-line.start)
+					right := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, hTo-line.start)
+					radius := h.Radius
+					if radius <= 0 {
+						radius = 4
+					}
+					c.RoundedRect(core.Rect{X: min(left, right), Y: y, W: absFloat32(right - left), H: lineHeight}, radius, h.Background)
+				}
+			}
 			if from < to {
-				left := x + font.WalkAtlasRunesCaretX(r[line.start:line.end], spec.Size, from-line.start)
-				right := x + font.WalkAtlasRunesCaretX(r[line.start:line.end], spec.Size, to-line.start)
+				left := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, from-line.start)
+				right := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, to-line.start)
 				c.Rect(core.Rect{X: min(left, right), Y: y, W: absFloat32(right - left), H: lineHeight}, c.Theme().Accent.WithAlpha(0.5))
 			}
 			if line.start < line.end {
-				c.TextSingleLineRunes(r[line.start:line.end], core.Rect{X: x, Y: y, W: core.MaxFloat32(inner.W+f.scrollX, line.width+2), H: lineHeight},
-					spec.Size, c.Theme().Text)
+				if !hasTextColorHighlight {
+					c.TextSingleLineRunesStyled(lineRunes, core.Rect{X: x, Y: y, W: core.MaxFloat32(inner.W+f.scrollX, line.width+2), H: lineHeight},
+						spec, c.Theme().Text)
+				} else {
+					f.paintHighlightedLineAtlas(c, lineRunes, line, x, y, lineHeight, inner.W+f.scrollX, spec, c.Theme().Text)
+				}
 			}
 		} else {
 			text := f.lineStringAt(i, r, line)
-			if from < to {
-				positions := f.CaretPositionsInto(text, spec, f.caretScratch[:0])
+			var positions []float32
+			if from < to || hasLineHighlights {
+				positions = f.CaretPositionsInto(text, spec, f.caretScratch[:0])
 				f.caretScratch = positions
+			}
+			if hasLineHighlights {
+				for _, h := range f.highlights {
+					if h.Background.A == 0 {
+						continue
+					}
+					hFrom, hTo := max(h.Start, line.start), min(h.End, line.end)
+					if hFrom >= hTo {
+						continue
+					}
+					left := x + positions[hFrom-line.start]
+					right := x + positions[hTo-line.start]
+					radius := h.Radius
+					if radius <= 0 {
+						radius = 4
+					}
+					c.RoundedRect(core.Rect{X: min(left, right), Y: y, W: absFloat32(right - left), H: lineHeight}, radius, h.Background)
+				}
+			}
+			if from < to {
 				left := x + positions[from-line.start]
 				right := x + positions[to-line.start]
 				c.Rect(core.Rect{X: min(left, right), Y: y, W: absFloat32(right - left), H: lineHeight}, c.Theme().Accent.WithAlpha(0.5))
 			}
 			if line.start < line.end {
-				c.TextStyled(text, core.Rect{X: x, Y: y, W: core.MaxFloat32(inner.W+f.scrollX, line.width+2), H: lineHeight},
-					spec, core.TextLeft, c.Theme().Text)
+				if !hasTextColorHighlight {
+					c.TextStyled(text, core.Rect{X: x, Y: y, W: core.MaxFloat32(inner.W+f.scrollX, line.width+2), H: lineHeight},
+						spec, core.TextLeft, c.Theme().Text)
+				} else {
+					f.paintHighlightedLineStyled(c, r[line.start:line.end], line, positions, x, y, lineHeight, inner.W+f.scrollX, spec, c.Theme().Text)
+				}
 			}
 		}
 	}
@@ -231,4 +294,46 @@ func (f *TextField) compositionGeometry() (core.Rect, []rune, []textLine, float3
 	f.compositionText = f.editor.Preedit
 	f.compositionStart, f.compositionEnd = a, b
 	return inner, copyOfBase.runes, copyOfBase.lines, h
+}
+
+func (f *TextField) lineTextColorAt(runeIdx int, base core.Color) core.Color {
+	col := base
+	for _, h := range f.highlights {
+		if h.TextColor.A > 0 && runeIdx >= h.Start && runeIdx < h.End {
+			col = h.TextColor
+		}
+	}
+	return col
+}
+
+func (f *TextField) paintHighlightedLineAtlas(c *core.Canvas, lineRunes []rune, line textLine, x, y, lineHeight, minW float32, spec font.Spec, baseColor core.Color) {
+	n := len(lineRunes)
+	for segStart := 0; segStart < n; {
+		col := f.lineTextColorAt(line.start+segStart, baseColor)
+		segEnd := segStart + 1
+		for segEnd < n && f.lineTextColorAt(line.start+segEnd, baseColor) == col {
+			segEnd++
+		}
+		left := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, segStart)
+		right := x + font.WalkAtlasRunesCaretX(lineRunes, spec.Size, segEnd)
+		w := core.MaxFloat32(minW-(left-x), absFloat32(right-left)+2)
+		c.TextSingleLineRunesStyled(lineRunes[segStart:segEnd], core.Rect{X: left, Y: y, W: w, H: lineHeight}, spec, col)
+		segStart = segEnd
+	}
+}
+
+func (f *TextField) paintHighlightedLineStyled(c *core.Canvas, lineRunes []rune, line textLine, positions []float32, x, y, lineHeight, minW float32, spec font.Spec, baseColor core.Color) {
+	n := len(lineRunes)
+	for segStart := 0; segStart < n; {
+		col := f.lineTextColorAt(line.start+segStart, baseColor)
+		segEnd := segStart + 1
+		for segEnd < n && f.lineTextColorAt(line.start+segEnd, baseColor) == col {
+			segEnd++
+		}
+		left := x + positions[segStart]
+		right := x + positions[segEnd]
+		w := core.MaxFloat32(minW-(left-x), absFloat32(right-left)+2)
+		c.TextStyled(string(lineRunes[segStart:segEnd]), core.Rect{X: left, Y: y, W: w, H: lineHeight}, spec, core.TextLeft, col)
+		segStart = segEnd
+	}
 }

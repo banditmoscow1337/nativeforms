@@ -27,6 +27,7 @@ func (e *CodeEditor) SetSelection(anchor, caret int) bool {
 	return true
 }
 
+// SelectTextRange sets the selection to the UTF-8 byte range [start, end); implements [core.TextInputClient].
 func (e *CodeEditor) SelectTextRange(start, end int) bool {
 	if start > end {
 		return false
@@ -49,6 +50,7 @@ func (e *CodeEditor) replaceSelection(value string) bool {
 	return e.ReplaceTextRange(a, b, value)
 }
 
+// ReplaceTextRange replaces the UTF-8 byte range [start, end) with value, shifting breakpoints and invoking [CodeEditor.OnChange]; implements [core.TextInputClient].
 func (e *CodeEditor) ReplaceTextRange(start, end int, value string) bool {
 	e.syncDocument()
 	if e.ReadOnly || !utf8.ValidString(value) || start < 0 || end < start {

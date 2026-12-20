@@ -212,3 +212,75 @@ func TestSafeAreaIMEInsetsAndTextFocusHook(t *testing.T) {
 		t.Fatalf("unexpected text-input focus transitions: %v, want [true false]", transitions)
 	}
 }
+
+func TestTouchDoubleTapRecognitionAndReset(t *testing.T) {
+	now := time.Unix(4000, 0)
+	mgr := New()
+	defer mgr.Close()
+	mgr.SetClock(func() time.Time { return now })
+	mgr.SetInteractive(true)
+	probe := newTouchProbe()
+	mgr.SetRoot(probe)
+	mgr.BeginFrame(300, 300, 0)
+
+	tap := func(x, y float32, clicks int) (downClicks, upClicks int) {
+		probe.events = nil
+		mgr.HandleEvent(Event{Type: PointerDown, Button: MouseLeft, PointerKind: PointerTouch, PointerID: 1, X: x, Y: y, Clicks: clicks})
+		mgr.HandleEvent(Event{Type: PointerUp, Button: MouseLeft, PointerKind: PointerTouch, PointerID: 1, X: x, Y: y})
+		for _, ev := range probe.events {
+			if ev.Type == PointerDown {
+				downClicks = ev.Clicks
+			}
+			if ev.Type == PointerUp {
+				upClicks = ev.Clicks
+			}
+		}
+		return downClicks, upClicks
+	}
+
+	// 1. Two taps within 300ms and 24dp -> Clicks 1 then 2 (both Down and Up).
+	d1, u1 := tap(100, 100, 0)
+	if d1 != 1 || u1 != 1 {
+		t.Fatalf("first tap clicks = (%d,%d), want (1,1)", d1, u1)
+	}
+	now = now.Add(200 * time.Millisecond)
+	d2, u2 := tap(112, 110, 1) // dist ≈ 15.6dp <= 24dp; Clicks=1 input also upgrades to 2
+	if d2 != 2 || u2 != 2 {
+		t.Fatalf("second tap clicks = (%d,%d), want (2,2)", d2, u2)
+	}
+
+	// 2. Tap after > 300ms resets to Clicks=1.
+	now = now.Add(350 * time.Millisecond)
+	d3, u3 := tap(112, 110, 0)
+	if d3 != 1 || u3 != 1 {
+		t.Fatalf("tap after window clicks = (%d,%d), want (1,1)", d3, u3)
+	}
+
+	// 3. Tap outside 24dp radius resets to Clicks=1.
+	now = now.Add(120 * time.Millisecond)
+	d4, _ := tap(150, 110, 0) // dx=38dp > 24dp
+	if d4 != 1 {
+		t.Fatalf("tap outside radius clicks = %d, want 1", d4)
+	}
+
+	// 4. PointerCancel resets double-tap tracking.
+	now = now.Add(100 * time.Millisecond)
+	mgr.HandleEvent(Event{Type: PointerDown, Button: MouseLeft, PointerKind: PointerTouch, PointerID: 2, X: 150, Y: 110})
+	mgr.HandleEvent(Event{Type: PointerCancel, PointerKind: PointerTouch, PointerID: 2, X: 150, Y: 110})
+	now = now.Add(100 * time.Millisecond)
+	d5, _ := tap(150, 110, 0)
+	if d5 != 1 {
+		t.Fatalf("tap after PointerCancel clicks = %d, want 1", d5)
+	}
+
+	// 5. Moving beyond touch slop (scroll/drag) resets double-tap tracking.
+	now = now.Add(100 * time.Millisecond)
+	mgr.HandleEvent(Event{Type: PointerDown, Button: MouseLeft, PointerKind: PointerTouch, PointerID: 3, X: 150, Y: 110})
+	mgr.HandleEvent(Event{Type: PointerMove, PointerKind: PointerTouch, PointerID: 3, X: 150, Y: 130}) // dy=20dp > 8dp
+	mgr.HandleEvent(Event{Type: PointerUp, Button: MouseLeft, PointerKind: PointerTouch, PointerID: 3, X: 150, Y: 130})
+	now = now.Add(100 * time.Millisecond)
+	d6, _ := tap(150, 110, 0)
+	if d6 != 1 {
+		t.Fatalf("tap after drag/scroll slop clicks = %d, want 1", d6)
+	}
+}

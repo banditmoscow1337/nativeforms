@@ -164,6 +164,7 @@ func (w *WaylandWindow) dataSourceEvent(id uint32, opcode uint16, payload []byte
 	return nil
 }
 
+// SetClipboardText publishes validated UTF-8 text to the Wayland wl_data_device selection.
 func (w *WaylandWindow) SetClipboardText(value string) error {
 	if w == nil || w.dataDevice == 0 || w.wire == nil {
 		return fmt.Errorf("wayland: clipboard data device unavailable")
@@ -191,6 +192,7 @@ func (w *WaylandWindow) SetClipboardText(value string) error {
 	return nil
 }
 
+// ClipboardText reads UTF-8 text from the active Wayland clipboard selection.
 func (w *WaylandWindow) ClipboardText() (string, error) {
 	if w == nil || w.dataDevice == 0 || w.wire == nil {
 		return "", fmt.Errorf("wayland: clipboard data device unavailable")

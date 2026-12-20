@@ -112,6 +112,7 @@ func (v *VirtualStack) syncActiveKeysToMap() {
 	v.keysSynced = true
 }
 
+// ModelChanged reindexes row heights, reconciles visible row components, and invalidates paint or layout.
 func (v *VirtualStack) ModelChanged() {
 	var beforeTotal float32
 	if len(v.prefix) > 0 {
@@ -130,6 +131,7 @@ func (v *VirtualStack) ModelChanged() {
 	}
 }
 
+// Measure computes the total virtual height from indexed row heights under c; implements [core.Component].
 func (v *VirtualStack) Measure(c core.Constraints) core.Vec2 {
 	v.indexRows()
 	width := c.Max.X
@@ -139,6 +141,7 @@ func (v *VirtualStack) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&v.State, core.Vec2{X: width, Y: v.prefix[len(v.prefix)-1]}, c)
 }
 
+// Arrange materializes, updates, recycles, and positions only rows intersecting the clipped viewport; implements [core.Component].
 func (v *VirtualStack) Arrange(r core.Rect) {
 	v.SetBounds(r)
 	v.indexRows()
@@ -268,4 +271,5 @@ func (v *VirtualStack) Arrange(r core.Rect) {
 	v.keysSynced = true
 }
 
+// Paint is a no-op because active child rows paint themselves; implements [core.Component].
 func (v *VirtualStack) Paint(*core.Canvas) {}

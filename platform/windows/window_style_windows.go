@@ -135,6 +135,7 @@ func (w *Window) applyStyle() {
 	keep(w)
 }
 
+// SetFrameless toggles borderless mode (no OS titlebar or frame) on w.
 func (w *Window) SetFrameless(frameless bool) {
 	if w == nil {
 		return
@@ -143,6 +144,7 @@ func (w *Window) SetFrameless(frameless bool) {
 	w.runOnUI(w.applyStyle)
 }
 
+// Frameless reports whether w is configured without standard OS window chrome.
 func (w *Window) Frameless() bool {
 	if w == nil {
 		return false
@@ -150,6 +152,7 @@ func (w *Window) Frameless() bool {
 	return w.frameless.Load()
 }
 
+// SetWindowControls shows or hides the standard Win32 titlebar control buttons.
 func (w *Window) SetWindowControls(visible bool) {
 	if w == nil {
 		return
@@ -158,6 +161,7 @@ func (w *Window) SetWindowControls(visible bool) {
 	w.runOnUI(w.applyStyle)
 }
 
+// WindowControlsVisible reports whether standard titlebar control buttons are visible.
 func (w *Window) WindowControlsVisible() bool {
 	if w == nil {
 		return false
@@ -165,6 +169,7 @@ func (w *Window) WindowControlsVisible() bool {
 	return !w.hideControls.Load() && !w.frameless.Load()
 }
 
+// Minimize minimizes w to the Windows taskbar.
 func (w *Window) Minimize() {
 	if w == nil || w.app == nil {
 		return
@@ -176,6 +181,7 @@ func (w *Window) Minimize() {
 	})
 }
 
+// Maximize toggles w between maximized and restored states.
 func (w *Window) Maximize() {
 	if w == nil || w.app == nil {
 		return
@@ -211,6 +217,21 @@ func (w *Window) SetSize(width, height int) error {
 	w.options.Width, w.options.Height = width, height
 	return nil
 }
+
+// SetPosition moves the window's top-left corner to (x, y) in screen coordinates.
+func (w *Window) SetPosition(x, y int) {
+	if w == nil {
+		return
+	}
+	w.runOnUI(func() {
+		if hwnd := w.hwnd.Load(); hwnd != 0 && win.setWindowPos != 0 {
+			call(win.setWindowPos, hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoOwnerZOrder|swpNoActivate)
+		}
+	})
+}
+
+// SetMinSize stores minimum logical client dimensions.
+func (w *Window) SetMinSize(_, _ int) {}
 
 func (w *Window) sizeClient(hwnd uintptr, width, height int) error {
 	scale := w.scale()

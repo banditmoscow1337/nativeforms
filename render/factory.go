@@ -8,15 +8,20 @@ import (
 	ui "github.com/banditmoscow1337/nativeforms/core"
 )
 
+// Kind selects a renderer implementation category.
 type Kind string
 
+// Renderer backend preferences accepted by [Factory.Open].
 const (
-	Auto     Kind = "auto"
-	Software Kind = "software"
-	Hardware Kind = "hardware"
+	Auto     Kind = "auto"     // Prefer hardware and fall back to software on error.
+	Software Kind = "software" // Force CPU software rasterization.
+	Hardware Kind = "hardware" // Require GPU hardware rendering without fallback.
 )
 
+// ErrUnavailable indicates that the requested renderer backend is not available.
 var ErrUnavailable = errors.New("render: backend unavailable")
+
+// ErrDeviceLost indicates that the underlying GPU device or swapchain was lost.
 var ErrDeviceLost = errors.New("render: device lost")
 
 // Backend owns its rendering state. RenderAtScale consumes a synchronous
@@ -27,13 +32,18 @@ type Backend interface {
 	Close() error
 }
 
+// Constructor creates a new [Backend] instance for a surface.
 type Constructor func() (Backend, error)
 
+// Selection holds the opened [Backend] and any non-fatal Fallback error
+// encountered when downgrading from hardware to software.
 type Selection struct {
 	Backend  Backend
 	Fallback error
 }
 
+// FallbackReason returns the error message from Fallback, or an empty string
+// when no fallback occurred.
 func (selection Selection) FallbackReason() string {
 	if selection.Fallback == nil {
 		return ""
@@ -67,6 +77,8 @@ func Failover(current Backend, failure error, software Constructor) (Backend, er
 	return fallback, nil
 }
 
+// Open constructs a [Backend] according to preference, falling back from
+// [Hardware] to [Software] when preference is [Auto] or empty.
 func (factory Factory) Open(preference Kind) (Selection, error) {
 	try := func(create Constructor) (Backend, error) {
 		if create == nil {

@@ -4,6 +4,7 @@ package windows
 
 import "github.com/banditmoscow1337/nativeforms/platform"
 
+// Capabilities reports the desktop features supported by the Windows backend.
 func Capabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
@@ -12,4 +13,5 @@ func Capabilities() platform.Capabilities {
 	}
 }
 
+// Capabilities reports the desktop features supported by w.
 func (w *Window) Capabilities() platform.Capabilities { return Capabilities() }

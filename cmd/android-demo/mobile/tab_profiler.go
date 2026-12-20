@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
 	"github.com/banditmoscow1337/nativeforms/core"
 	"github.com/banditmoscow1337/nativeforms/font"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
@@ -36,19 +37,14 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	actions := ui.NewStack(core.Horizontal, 8)
 	actions.Add(
 		newFlexButtonKey("prof.btn_gc", func() {
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
+			before := demokit.ReadRuntimeMemSnapshot().HeapAlloc
 			runtime.GC()
 			debug.FreeOSMemory()
-			runtime.ReadMemStats(&after)
-			d.logf("GC: %s -> %s", formatBytes(before.HeapAlloc), formatBytes(after.HeapAlloc))
+			after := demokit.ReadRuntimeMemSnapshot().HeapAlloc
+			d.logf("GC: %s -> %s", demokit.FormatBytes(before), demokit.FormatBytes(after))
 		}),
 		newFlexButtonKey("prof.btn_reset", func() {
-			d.perfMu.Lock()
-			d.frameCount = 0
-			d.maxBuild, d.maxLayout, d.maxPaint = 0, 0, 0
-			d.sumBuildNS, d.allocBytesSum, d.allocObjSum = 0, 0, 0
-			d.perfMu.Unlock()
+			d.frameStats.Reset()
 			d.logf("Profiler stats reset")
 		}),
 		newFlexButtonKey("prof.btn_selftest", func() {
@@ -59,47 +55,35 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	d.selfTestResult = ui.NewLabel("Self-Test: not run yet")
 	d.selfTestResult.Wrap = true
 
-	cardFrame := d.makeMetricCardKey("prof.card1_title", func() string {
-		d.perfMu.Lock()
-		s := d.lastSample
-		total := d.frameCount
-		maxB, maxL, maxP := d.maxBuild, d.maxLayout, d.maxPaint
-		sumB := d.sumBuildNS
-		d.perfMu.Unlock()
-		avgB := time.Duration(0)
-		if total > 0 {
-			avgB = time.Duration(sumB / total)
-		}
+	cardFrame := demokit.MakeMetricCardKey(d.darkTheme, "prof.card1_title", true, func() string {
+		snap := d.frameStats.Snapshot()
+		s := snap.Last
 		return fmt.Sprintf(
 			"Frames: %d | Backend: %s\nViewport: %dx%d | Damage: %d px\nBuild: %v (avg %v, max %v)\nLayout: %v (max %v) | Paint: %v (max %v)\nRaster: %v | Upload: %v | Present: %v\nCmds: %d | Glyphs: %d | Batches: %d | Verts: %d",
-			total, nonEmpty(s.Backend, "n/a"),
+			snap.Frames, demokit.NonEmpty(s.Backend, "n/a"),
 			s.Width, s.Height, s.DamagePixels,
-			s.Build.Round(time.Microsecond), avgB.Round(time.Microsecond), maxB.Round(time.Microsecond),
-			s.Layout.Round(time.Microsecond), maxL.Round(time.Microsecond),
-			s.Paint.Round(time.Microsecond), maxP.Round(time.Microsecond),
+			s.Build.Round(time.Microsecond), snap.AvgBuild.Round(time.Microsecond), snap.MaxBuild.Round(time.Microsecond),
+			s.Layout.Round(time.Microsecond), snap.MaxLayout.Round(time.Microsecond),
+			s.Paint.Round(time.Microsecond), snap.MaxPaint.Round(time.Microsecond),
 			s.Raster.Round(time.Microsecond), s.Upload.Round(time.Microsecond), s.Present.Round(time.Microsecond),
 			s.Commands, s.Glyphs, s.Batches, s.Vertices,
 		)
 	})
 
-	cardMem := d.makeMetricCardKey("prof.card2_title", func() string {
-		d.perfMu.Lock()
-		lastB, lastO := d.lastSample.AllocBytes, d.lastSample.AllocObjects
-		sumB, sumO := d.allocBytesSum, d.allocObjSum
-		d.perfMu.Unlock()
-		var ms runtime.MemStats
-		runtime.ReadMemStats(&ms)
+	cardMem := demokit.MakeMetricCardKey(d.darkTheme, "prof.card2_title", true, func() string {
+		snap := d.frameStats.Snapshot()
+		m := demokit.ReadRuntimeMemSnapshot()
 		return fmt.Sprintf(
 			"HeapAlloc: %s | HeapSys: %s\nHeapObjects: %d | NumGC: %d\nGoroutines: %d | GOMAXPROCS: %d\nLast Frame Allocs: %d (%s)\nTotal Frame Allocs: %d (%s)",
-			formatBytes(ms.HeapAlloc), formatBytes(ms.HeapSys),
-			ms.HeapObjects, ms.NumGC,
+			demokit.FormatBytes(m.HeapAlloc), demokit.FormatBytes(m.HeapSys),
+			m.HeapObjects, m.NumGC,
 			runtime.NumGoroutine(), runtime.GOMAXPROCS(0),
-			lastO, formatBytes(lastB),
-			sumO, formatBytes(sumB),
+			snap.Last.AllocObjects, demokit.FormatBytes(snap.Last.AllocBytes),
+			snap.AllocObjSum, demokit.FormatBytes(snap.AllocBytesSum),
 		)
 	})
 
-	cardCache := d.makeMetricCardKey("prof.card3_title", func() string {
+	cardCache := demokit.MakeMetricCardKey(d.darkTheme, "prof.card3_title", true, func() string {
 		var glyphBytes, glyphEntries, layoutBytes, layoutEntries int
 		var hits, misses uint64
 		if fc := d.manager.FontContext(); fc != nil {
@@ -118,8 +102,8 @@ func (d *demoApp) buildProfilerTab() core.Component {
 		}
 		return fmt.Sprintf(
 			"Glyph Cache: %s (%d entries)\nLayout Cache: %s (%d entries)\nCache Hit Rate: %.1f%% (%d / %d)\nDisplayScale: %.2fx | FontScale: %.2fx\nSystem DarkMode: %v | Locale: %s\nStress: %v (step %d)",
-			formatBytes(uint64(glyphBytes)), glyphEntries,
-			formatBytes(uint64(layoutBytes)), layoutEntries,
+			demokit.FormatBytes(uint64(glyphBytes)), glyphEntries,
+			demokit.FormatBytes(uint64(layoutBytes)), layoutEntries,
 			hitRate, hits, hits+misses,
 			d.manager.DisplayScale(), fontScale,
 			dark, d.manager.Locale(),
@@ -131,26 +115,6 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	scroll := ui.NewScrollPanel(root)
 	scroll.UIState().SetFlex(1)
 	return scroll
-}
-
-func (d *demoApp) makeMetricCardKey(headingKey string, textFn func() string) core.Component {
-	card := ui.NewStack(core.Vertical, 6)
-	card.Padding = core.All(12)
-	card.Background = d.darkTheme.PanelAlt
-	card.Border = d.darkTheme.Border
-	card.BorderWidth = 1
-	card.CornerRadius = 10
-
-	hdr := ui.NewLabelKey(headingKey)
-	hdr.Font = font.Spec{Size: 14, Weight: 700}
-
-	body := ui.NewLabel("")
-	body.Font = font.Spec{Family: "monospace", Size: 13}
-	body.Wrap = true
-	body.TextFunc = textFn
-
-	card.Add(hdr, body)
-	return card
 }
 
 func (d *demoApp) setStressMode(enabled bool) {
@@ -177,7 +141,7 @@ func (d *demoApp) setStressMode(enabled bool) {
 						d.progressBar.SetValue(float32(step%100) / 100.0)
 					}
 					if d.canvasWidget != nil {
-						d.canvasWidget.phase = float32(step%62) * 0.1
+						d.canvasWidget.SetPhase(float32(step%62) * 0.1)
 					}
 					d.manager.InvalidatePaint()
 				})
@@ -203,9 +167,9 @@ func (d *demoApp) runSelfTests() bool {
 	}
 
 	// 1. Controls & forms
-	prevClicks := d.clickCount
+	prevClicks := d.controlsSuite.ClickCount
 	d.btnCounter.OnClick()
-	check("Button.OnClick", d.clickCount == prevClicks+1)
+	check("Button.OnClick", d.controlsSuite.ClickCount == prevClicks+1)
 	d.spinBox.SetValue(60)
 	check("SpinBox.SetValue", d.spinBox.Value == 60)
 	d.validField.SetText("9876")
@@ -244,9 +208,9 @@ func (d *demoApp) runSelfTests() bool {
 	check("Locale toggled", d.manager.Locale() != prevLoc)
 	d.setLanguage(prevLoc)
 
-	prevLight := d.isLight
+	prevLight := d.shell.IsLight
 	d.toggleTheme()
-	check("Theme toggled", d.isLight != prevLight)
+	check("Theme toggled", d.shell.IsLight != prevLight)
 	d.toggleTheme()
 
 	// 5. Accessibility tree

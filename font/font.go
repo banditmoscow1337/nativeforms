@@ -12,14 +12,20 @@ import (
 	"unicode"
 )
 
+// Global bitmap font atlas geometry constants.
 const (
+	// AtlasSize is the width and height in pixels of the global bitmap [Atlas].
 	AtlasSize = 2048
-	// WhiteAtlasUV is the UV center of the opaque white corner texel in Atlas().
-	WhiteAtlasUV  = float32(0.5 / AtlasSize)
-	CellSize      = 64
+	// WhiteAtlasUV is the UV center of the opaque white corner texel in [Atlas].
+	WhiteAtlasUV = float32(0.5 / AtlasSize)
+	// CellSize is the pixel width and height of one glyph cell in [Atlas].
+	CellSize = 64
+	// ReferenceSize is the reference em size in pixels used when rasterizing cells.
 	ReferenceSize = 48
 )
 
+// GlyphInfo describes a glyph cell's location, advance, and visibility in the
+// global bitmap [Atlas].
 type GlyphInfo struct {
 	CellX, CellY int
 	advance      float32
@@ -162,6 +168,7 @@ func atlasCharacterSet() []rune {
 	return characters
 }
 
+// Atlas lazily builds and returns the global 2048x2048 bitmap font atlas image.
 func Atlas() image.Image {
 	ensureFontMetrics()
 	atlasOnce.Do(func() {
@@ -415,6 +422,8 @@ func glyphForRune(character rune) GlyphInfo {
 	return GlyphInfo{advance: 0.6}
 }
 
+// MeasureText returns the maximum line width and total height of possibly
+// multi-line text at logical size.
 func MeasureText(text string, size float32) (width, height float32) {
 	if size <= 0 {
 		return 0, 0
@@ -456,6 +465,8 @@ func minFloat32(a, b float32) float32 {
 	return b
 }
 
+// MeasureTextLine returns the logical advance width of a single line of text
+// at size.
 func MeasureTextLine(text string, size float32) float32 {
 	if shaped, ok := ShapeText(text, size); ok {
 		return shaped.Advance

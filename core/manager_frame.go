@@ -15,6 +15,8 @@ func (manager *Manager) clearPinnedCommandPointers(from, to int) {
 	}
 }
 
+// BeginFrame runs pending posted callbacks, advances timers and smooth scrolling,
+// performs layout if dirty or resized, and records the frame's [DrawCommand] list.
 func (manager *Manager) BeginFrame(width, height int, deltaSeconds float64) {
 	manager.ProcessPending()
 	now := manager.Now()
@@ -108,6 +110,7 @@ func (manager *Manager) BeginFrame(width, height int, deltaSeconds float64) {
 		paintComponent(entry.content, canvas)
 	}
 	manager.paintNotifications(canvas, viewport, now)
+	manager.paintDragPreview(canvas, viewport)
 	trace.Record(PhasePaint, paintStart)
 	manager.mu.Lock()
 	manager.smoothActive = animating
@@ -131,8 +134,11 @@ func (manager *Manager) BeginFrame(width, height int, deltaSeconds float64) {
 	trace.Record(PhaseBuild, buildStart)
 }
 
+// Frame returns the [Frame] built by the most recent [Manager.BeginFrame].
 func (manager *Manager) Frame() Frame { return manager.frame }
 
+// InvalidateLayout marks both layout and paint dirty, increments the layout
+// generation, and wakes the host loop if previously clean.
 func (manager *Manager) InvalidateLayout() {
 	manager.mu.Lock()
 	wasDirty := manager.dirtyLayout && manager.dirtyPaint
@@ -145,6 +151,7 @@ func (manager *Manager) InvalidateLayout() {
 	}
 }
 
+// InvalidatePaint marks paint dirty and wakes the host loop if previously clean.
 func (manager *Manager) InvalidatePaint() {
 	manager.mu.Lock()
 	wasDirty := manager.dirtyPaint
@@ -156,6 +163,8 @@ func (manager *Manager) InvalidatePaint() {
 	}
 }
 
+// NeedsFrame reports whether a new frame should be rendered immediately due to
+// dirty state or an elapsed animation/timer deadline.
 func (manager *Manager) NeedsFrame() bool {
 	manager.mu.RLock()
 	dirty := manager.dirtyLayout || manager.dirtyPaint
@@ -167,6 +176,8 @@ func (manager *Manager) NeedsFrame() bool {
 	return scheduled && !manager.Now().Before(deadline)
 }
 
+// NextFrameDeadline returns the earliest scheduled repaint deadline across
+// notifications, caret blinking, long-press timers, and smooth scrolling.
 func (manager *Manager) NextFrameDeadline() (time.Time, bool) {
 	manager.mu.RLock()
 	visible := manager.visible
@@ -201,6 +212,8 @@ func (manager *Manager) NextFrameDeadline() (time.Time, bool) {
 	return deadline, !deadline.IsZero()
 }
 
+// NextFrameAfter returns the non-negative duration until [Manager.NextFrameDeadline],
+// or 0 if no future frame is scheduled.
 func (manager *Manager) NextFrameAfter() time.Duration {
 	deadline, scheduled := manager.NextFrameDeadline()
 	if !scheduled {
@@ -209,18 +222,23 @@ func (manager *Manager) NextFrameAfter() time.Duration {
 	return max(time.Duration(0), deadline.Sub(manager.Now()))
 }
 
+// SetWakeHandler installs the callback invoked to wake the host event loop
+// when UI state becomes dirty.
 func (manager *Manager) SetWakeHandler(wake func()) {
 	manager.mu.Lock()
 	manager.wake = wake
 	manager.mu.Unlock()
 }
 
+// SetClipboardHandlers installs the platform clipboard read and write callbacks.
 func (manager *Manager) SetClipboardHandlers(read func() (string, error), write func(string) error) {
 	manager.mu.Lock()
 	manager.clipboardRead, manager.clipboardWrite = read, write
 	manager.mu.Unlock()
 }
 
+// Post queues fn to run on the UI goroutine during the next [Manager.ProcessPending]
+// or [Manager.BeginFrame] call, and wakes the host loop. It is safe for concurrent use.
 func (manager *Manager) Post(fn func()) {
 	if fn == nil {
 		return
@@ -231,6 +249,8 @@ func (manager *Manager) Post(fn func()) {
 	manager.InvalidatePaint()
 }
 
+// ProcessPending drains and executes all callbacks queued via [Manager.Post]
+// in FIFO order on the caller's goroutine.
 func (manager *Manager) ProcessPending() {
 	manager.postMu.Lock()
 	pending := manager.pending

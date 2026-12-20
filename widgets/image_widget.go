@@ -6,8 +6,11 @@ import "github.com/banditmoscow1337/nativeforms/core"
 type ImageFit uint8
 
 const (
+	// ImageContain scales the image uniformly to fit inside the widget bounds.
 	ImageContain ImageFit = iota
+	// ImageCover scales the image uniformly to fill the widget bounds, cropping overflow.
 	ImageCover
+	// ImageStretch stretches the image non-uniformly to fill the widget bounds.
 	ImageStretch
 )
 
@@ -27,6 +30,7 @@ func NewImage(source *core.ImageResource) *Image {
 	return widget
 }
 
+// SetFit updates the image scaling mode and invalidates paint.
 func (widget *Image) SetFit(fit ImageFit) {
 	if widget.Fit != fit {
 		widget.Fit = fit
@@ -34,6 +38,7 @@ func (widget *Image) SetFit(fit ImageFit) {
 	}
 }
 
+// SetFilter updates the sampling filter and invalidates paint.
 func (widget *Image) SetFilter(filter core.ImageFilter) {
 	if widget.Filter != filter {
 		widget.Filter = filter
@@ -41,6 +46,7 @@ func (widget *Image) SetFilter(filter core.ImageFilter) {
 	}
 }
 
+// SetTint updates the multiplicative tint color and invalidates paint.
 func (widget *Image) SetTint(tint core.Color) {
 	if widget.Tint != tint {
 		widget.Tint = tint
@@ -48,6 +54,7 @@ func (widget *Image) SetTint(tint core.Color) {
 	}
 }
 
+// SetImage replaces the displayed [core.ImageResource] and invalidates layout.
 func (widget *Image) SetImage(source *core.ImageResource) {
 	if widget.Source == source {
 		return
@@ -56,6 +63,7 @@ func (widget *Image) SetImage(source *core.ImageResource) {
 	widget.InvalidateLayout()
 }
 
+// Measure returns the source image dimensions constrained by constraints; implements [core.Component].
 func (widget *Image) Measure(constraints core.Constraints) core.Vec2 {
 	size := core.Vec2{}
 	if widget.Source != nil {
@@ -64,6 +72,7 @@ func (widget *Image) Measure(constraints core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&widget.State, size, constraints)
 }
 
+// Paint draws [Image.Source] clipped to the widget bounds according to [Image.Fit]; implements [core.Component].
 func (widget *Image) Paint(canvas *core.Canvas) {
 	if widget.Source == nil || widget.Bounds().Empty() {
 		return

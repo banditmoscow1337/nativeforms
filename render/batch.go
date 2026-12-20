@@ -11,6 +11,8 @@ import (
 // atlas/solid texel; images use ImageResource's ID and version.
 type TextureKey struct{ ID, Version uint64 }
 
+// Batch describes a contiguous range of vertices in a [Mesh] sharing a single
+// texture and sampler filter.
 type Batch struct {
 	Texture TextureKey
 	Image   *ui.ImageResource
@@ -19,6 +21,8 @@ type Batch struct {
 	Count   int
 }
 
+// Mesh holds tessellated UI vertices and their ordered draw [Batch] slices for
+// GPU submission.
 type Mesh struct {
 	Vertices []ui.Vertex
 	Batches  []Batch

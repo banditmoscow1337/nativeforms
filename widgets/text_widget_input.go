@@ -211,6 +211,7 @@ func (f *TextField) openSelectionMenu() core.PopupID {
 	return f.selectionPopup
 }
 
+// Handle processes pointer, touch, scroll, IME composition, clipboard, and keyboard input; implements [core.Component].
 func (f *TextField) Handle(event core.Event) bool {
 	f.syncExternal()
 	e := f.editor

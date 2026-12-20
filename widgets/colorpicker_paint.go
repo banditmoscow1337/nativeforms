@@ -6,6 +6,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+// MeasureTextSize returns the intrinsic color picker size; implements [core.TextSizeMeasurer].
 func (cp *ColorPicker) MeasureTextSize() core.Vec2 {
 	theme := cp.State.Theme()
 	spec := font.Spec{Size: theme.FontSize}
@@ -28,6 +29,7 @@ func (cp *ColorPicker) MeasureTextSize() core.Vec2 {
 	return core.Vec2{X: core.MaxFloat32(210, headerW), Y: height}
 }
 
+// Measure computes the color picker size under constraints; implements [core.Component].
 func (cp *ColorPicker) Measure(constraints core.Constraints) core.Vec2 {
 	desired := cp.MeasureTextSize()
 	if !cp.AutoSize() && !cp.Compact && desired.X < 260 {
@@ -65,6 +67,7 @@ func (cp *ColorPicker) layoutRegions() (header, sv, hueBar, alphaBar, swatchRow 
 	return header, sv, hueBar, alphaBar, swatchRow
 }
 
+// Paint draws the compact swatch button or full HSVA picker surface; implements [core.Component].
 func (cp *ColorPicker) Paint(canvas *core.Canvas) {
 	if cp.Bounds().Empty() {
 		return
@@ -263,6 +266,7 @@ func (cp *ColorPicker) updateFromDrag(x, y float32) {
 	}
 }
 
+// Handle processes swatch clicks, SV/hue/alpha dragging, clipboard copy/paste, and keyboard adjustments; implements [core.Component].
 func (cp *ColorPicker) Handle(event core.Event) bool {
 	if !cp.Enabled() {
 		return false

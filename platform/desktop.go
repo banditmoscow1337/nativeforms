@@ -16,15 +16,16 @@ var ErrUnsupported = errors.New("nativeforms: platform feature is unsupported")
 // Feature names an optional desktop platform capability.
 type Feature string
 
+// Optional desktop platform features queried via [Capabilities.Supports].
 const (
-	FeatureClipboard       Feature = "clipboard"
-	FeatureIME             Feature = "ime"
-	FeatureMultipleWindows Feature = "multiple-windows"
-	FeatureDragDrop        Feature = "drag-drop"
-	FeatureFileDialog      Feature = "file-dialog"
-	FeatureWayland         Feature = "wayland"
-	FeatureTray            Feature = "tray"
-	FeatureFrameless       Feature = "frameless"
+	FeatureClipboard       Feature = "clipboard"        // Native UTF-8 clipboard read/write.
+	FeatureIME             Feature = "ime"              // Input method editor composition.
+	FeatureMultipleWindows Feature = "multiple-windows" // Multiple top-level windows per app.
+	FeatureDragDrop        Feature = "drag-drop"        // OS file drag-and-drop onto windows.
+	FeatureFileDialog      Feature = "file-dialog"      // Native open/save file and folder dialogs.
+	FeatureWayland         Feature = "wayland"          // Linux Wayland display server backend.
+	FeatureTray            Feature = "tray"             // System tray / menu bar status item.
+	FeatureFrameless       Feature = "frameless"        // Borderless / custom-chrome windows.
 )
 
 // Capabilities reports which windowing, input, and OS features a backend supports.
@@ -58,8 +59,12 @@ type TextClipboard interface {
 	SetClipboardText(value string) error
 }
 
+// ClipboardTextLimit is the maximum UTF-8 byte length accepted by
+// [ValidateClipboardText] (16 MiB).
 const ClipboardTextLimit = 16 << 20
 
+// ValidateClipboardText verifies that value is valid UTF-8, contains no NUL
+// bytes, and does not exceed [ClipboardTextLimit].
 func ValidateClipboardText(value string) error {
 	if len(value) > ClipboardTextLimit || !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
 		return fmt.Errorf("nativeforms: clipboard text must be UTF-8 without NUL and at most 16 MiB")
@@ -79,6 +84,7 @@ func ValidateSize(width, height int, scale float32) error {
 	return nil
 }
 
+// Supports reports whether the backend advertises feature.
 func (c Capabilities) Supports(feature Feature) bool {
 	switch feature {
 	case FeatureClipboard:
@@ -101,6 +107,7 @@ func (c Capabilities) Supports(feature Feature) bool {
 	return false
 }
 
+// Unsupported wraps [ErrUnsupported] with backend and feature context.
 func Unsupported(backend string, feature Feature) error {
 	return fmt.Errorf("%s: %s: %w", backend, feature, ErrUnsupported)
 }

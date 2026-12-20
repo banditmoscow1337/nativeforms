@@ -8,15 +8,24 @@ import (
 	"sync/atomic"
 )
 
+// Spec describes the requested font family, weight, style, logical size,
+// display pixel scale, and language.
 type Spec struct {
-	Family   string
-	Weight   int
-	Italic   bool
-	Size     float32
-	Scale    float32
-	Language string
+	Family        string
+	Weight        int
+	Italic        bool
+	Strikethrough bool
+	Size          float32
+	Scale         float32
+	Language      string
 }
 
+func layoutCacheSpec(spec Spec) Spec {
+	spec.Strikethrough = false
+	return spec
+}
+
+// PositionedGlyph is a rasterized glyph mask positioned in logical line coordinates.
 type PositionedGlyph struct {
 	Mask  *image.Alpha
 	X, Y  float32
@@ -26,12 +35,15 @@ type PositionedGlyph struct {
 	ID    uint16
 }
 
+// TextLayout holds metrics, per-rune caret offsets, and positioned glyphs for
+// one laid-out line.
 type TextLayout struct {
 	Advance, Ascent, Descent, LineGap float32
 	Carets                            []float32
 	Glyphs                            []PositionedGlyph
 }
 
+// Height returns the total line height (Ascent + Descent + LineGap).
 func (line TextLayout) Height() float32 { return line.Ascent + line.Descent + line.LineGap }
 
 type registeredFace struct {
@@ -113,6 +125,8 @@ func getSharedSystemFaces() []registeredFace {
 	return systemFacesList
 }
 
+// Context manages registered TrueType faces, a glyph mask LRU cache, and a
+// shaped layout LRU cache. All exported methods are safe for concurrent use.
 type Context struct {
 	mu                     sync.Mutex
 	faces                  []registeredFace
@@ -129,6 +143,7 @@ type Context struct {
 	faceOrders             map[faceOrderKey][]int
 }
 
+// NewContext creates an empty [Context] with default glyph and layout cache limits.
 func NewContext() *Context {
 	return &Context{
 		cache:       make(map[glyphKey]*cachedGlyph, 256),
@@ -138,12 +153,15 @@ func NewContext() *Context {
 	}
 }
 
+// NewSystemContext creates a [Context] preloaded with shared system fallback fonts.
 func NewSystemContext() *Context {
 	ctx := NewContext()
 	ctx.AddSystemFallbacks()
 	return ctx
 }
 
+// AddSystemFallbacks appends shared OS fallback fonts to ctx and invalidates
+// cached layouts.
 func (ctx *Context) AddSystemFallbacks() {
 	if ctx == nil {
 		return
@@ -157,6 +175,8 @@ func (ctx *Context) AddSystemFallbacks() {
 	ctx.mu.Unlock()
 }
 
+// AddFont parses TrueType font data and registers it under family, weight, and
+// italic style, invalidating cached layouts.
 func (ctx *Context) AddFont(family string, weight int, italic bool, data []byte) error {
 	if ctx == nil {
 		return fmt.Errorf("nil font context")
@@ -177,6 +197,8 @@ func (ctx *Context) AddFont(family string, weight int, italic bool, data []byte)
 	return nil
 }
 
+// SetCacheLimit sets the maximum glyph mask cache size in bytes, evicting
+// excess entries and clearing cached layouts.
 func (ctx *Context) SetCacheLimit(bytes int) {
 	if ctx == nil {
 		return
@@ -189,6 +211,7 @@ func (ctx *Context) SetCacheLimit(bytes int) {
 	ctx.mu.Unlock()
 }
 
+// CacheUsage returns the current glyph mask cache byte usage and entry count.
 func (ctx *Context) CacheUsage() (bytes, entries int) {
 	if ctx == nil {
 		return 0, 0
@@ -209,6 +232,8 @@ func (ctx *Context) SetLayoutCacheLimit(bytes int) {
 	ctx.mu.Unlock()
 }
 
+// LayoutCacheStats returns the layout cache byte usage, entry count, hit count,
+// and miss count.
 func (ctx *Context) LayoutCacheStats() (bytes, entries int, hits, misses uint64) {
 	if ctx == nil {
 		return 0, 0, 0, 0
@@ -218,6 +243,8 @@ func (ctx *Context) LayoutCacheStats() (bytes, entries int, hits, misses uint64)
 	return ctx.layoutBytes, len(ctx.layouts), ctx.layoutHits, ctx.layoutMisses
 }
 
+// LayoutGeneration returns a monotonically increasing counter incremented
+// whenever faces are added.
 func (ctx *Context) LayoutGeneration() uint64 {
 	if ctx == nil {
 		return 0

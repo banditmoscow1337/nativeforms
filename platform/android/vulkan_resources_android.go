@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/banditmoscow1337/minivk/vk"
 	"github.com/banditmoscow1337/nativeforms/font"
 	"github.com/banditmoscow1337/nativeforms/render"
 )
@@ -24,49 +25,40 @@ type vkTexture struct {
 	last          uint64
 }
 
-func (b *androidVulkanBackend) findMemoryType(typeBits, properties uint32) (uint32, error) {
-	for i := uint32(0); i < b.memProps.memoryTypeCount; i++ {
-		if (typeBits&(1<<i)) != 0 && (b.memProps.memoryTypes[i].propertyFlags&properties) == properties {
-			return i, nil
-		}
-	}
-	return 0, fmt.Errorf("vulkan: no suitable memory type (bits=0x%x props=0x%x)", typeBits, properties)
-}
-
 func (b *androidVulkanBackend) createHostBuffer(size uint64, usage uint32) (buf, mem uint64, mapped unsafe.Pointer, err error) {
-	info := vkBufferCreateInfo{
-		sType:       vkStructureTypeBufferCreateInfo,
-		size:        size,
-		usage:       usage,
-		sharingMode: vkSharingModeExclusive,
+	info := vk.VkBufferCreateInfo{
+		SType:       vk.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		Size:        size,
+		Usage:       usage,
+		SharingMode: vk.VK_SHARING_MODE_EXCLUSIVE,
 	}
-	if rc := b.vk.createBuffer(b.device, &info, 0, &buf); rc != vkSuccess {
+	if rc := vk.VkCreateBuffer(b.device, &info, 0, &buf); rc != vk.VK_SUCCESS {
 		return 0, 0, nil, fmt.Errorf("vulkan: vkCreateBuffer: %d", rc)
 	}
-	var reqs vkMemoryRequirements
-	b.vk.getBufferMemoryReqs(b.device, buf, &reqs)
-	memType, err := b.findMemoryType(reqs.memoryTypeBits, vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit)
+	var reqs vk.VkMemoryRequirements
+	vk.VkGetBufferMemoryRequirements(b.device, buf, &reqs)
+	memType, err := vk.FindMemoryType(&b.memProps, reqs.MemoryTypeBits, vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
 	if err != nil {
-		b.vk.destroyBuffer(b.device, buf, 0)
+		vk.VkDestroyBuffer(b.device, buf, 0)
 		return 0, 0, nil, err
 	}
-	alloc := vkMemoryAllocateInfo{
-		sType:           vkStructureTypeMemoryAllocateInfo,
-		allocationSize:  reqs.size,
-		memoryTypeIndex: memType,
+	alloc := vk.VkMemoryAllocateInfo{
+		SType:           vk.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		AllocationSize:  reqs.Size,
+		MemoryTypeIndex: memType,
 	}
-	if rc := b.vk.allocateMemory(b.device, &alloc, 0, &mem); rc != vkSuccess {
-		b.vk.destroyBuffer(b.device, buf, 0)
+	if rc := vk.VkAllocateMemory(b.device, &alloc, 0, &mem); rc != vk.VK_SUCCESS {
+		vk.VkDestroyBuffer(b.device, buf, 0)
 		return 0, 0, nil, fmt.Errorf("vulkan: vkAllocateMemory: %d", rc)
 	}
-	if rc := b.vk.bindBufferMemory(b.device, buf, mem, 0); rc != vkSuccess {
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyBuffer(b.device, buf, 0)
+	if rc := vk.VkBindBufferMemory(b.device, buf, mem, 0); rc != vk.VK_SUCCESS {
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyBuffer(b.device, buf, 0)
 		return 0, 0, nil, fmt.Errorf("vulkan: vkBindBufferMemory: %d", rc)
 	}
-	if rc := b.vk.mapMemory(b.device, mem, 0, size, 0, &mapped); rc != vkSuccess {
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyBuffer(b.device, buf, 0)
+	if rc := vk.VkMapMemory(b.device, mem, 0, size, 0, &mapped); rc != vk.VK_SUCCESS {
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyBuffer(b.device, buf, 0)
 		return 0, 0, nil, fmt.Errorf("vulkan: vkMapMemory: %d", rc)
 	}
 	return buf, mem, mapped, nil
@@ -78,13 +70,13 @@ func (b *androidVulkanBackend) ensureStaging(size uint64) error {
 	}
 	capSize := max(size, max(b.stagingCap*2, 256<<10))
 	if b.stagingBuf != 0 {
-		b.vk.queueWaitIdle(b.queue)
-		b.vk.unmapMemory(b.device, b.stagingMem)
-		b.vk.destroyBuffer(b.device, b.stagingBuf, 0)
-		b.vk.freeMemory(b.device, b.stagingMem, 0)
+		vk.VkQueueWaitIdle(b.queue)
+		vk.VkUnmapMemory(b.device, b.stagingMem)
+		vk.VkDestroyBuffer(b.device, b.stagingBuf, 0)
+		vk.VkFreeMemory(b.device, b.stagingMem, 0)
 		b.stagingBuf, b.stagingMem, b.stagingPtr, b.stagingCap = 0, 0, nil, 0
 	}
-	buf, mem, ptr, err := b.createHostBuffer(capSize, vkBufferUsageTransferSrcBit)
+	buf, mem, ptr, err := b.createHostBuffer(capSize, vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
 	if err != nil {
 		return err
 	}
@@ -94,108 +86,104 @@ func (b *androidVulkanBackend) ensureStaging(size uint64) error {
 
 func (b *androidVulkanBackend) allocateDescriptorSet(view, sampler uint64) (uint64, error) {
 	layout := b.setLayout
-	alloc := vkDescriptorSetAllocateInfo{
-		sType:              vkStructureTypeDescriptorSetAllocateInfo,
-		descriptorPool:     b.descPool,
-		descriptorSetCount: 1,
-		pSetLayouts:        &layout,
+	alloc := vk.VkDescriptorSetAllocateInfo{
+		SType:              vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		DescriptorPool:     b.descPool,
+		DescriptorSetCount: 1,
+		PSetLayouts:        &layout,
 	}
 	var set uint64
-	if rc := b.vk.allocateDescriptorSets(b.device, &alloc, &set); rc != vkSuccess || set == 0 {
+	if rc := vk.VkAllocateDescriptorSets(b.device, &alloc, &set); rc != vk.VK_SUCCESS || set == 0 {
 		return 0, fmt.Errorf("vulkan: vkAllocateDescriptorSets: %d", rc)
 	}
-	imgInfo := vkDescriptorImageInfo{
-		sampler:     sampler,
-		imageView:   view,
-		imageLayout: vkImageLayoutShaderReadOnlyOptimal,
+	imgInfo := vk.VkDescriptorImageInfo{
+		Sampler:     sampler,
+		ImageView:   view,
+		ImageLayout: vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 	}
-	write := vkWriteDescriptorSet{
-		sType:           vkStructureTypeWriteDescriptorSet,
-		dstSet:          set,
-		dstBinding:      0,
-		descriptorCount: 1,
-		descriptorType:  vkDescriptorTypeCombinedImageSampler,
-		pImageInfo:      &imgInfo,
+	write := vk.VkWriteDescriptorSet{
+		SType:           vk.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		DstSet:          set,
+		DstBinding:      0,
+		DescriptorCount: 1,
+		DescriptorType:  vk.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		PImageInfo:      &imgInfo,
 	}
-	b.vk.updateDescriptorSets(b.device, 1, &write, 0, 0)
+	vk.VkUpdateDescriptorSets(b.device, 1, &write, 0, nil)
 	runtime.KeepAlive(imgInfo)
 	return set, nil
 }
 
 func (b *androidVulkanBackend) createTexture(width, height int, format uint32) (vkTexture, error) {
-	info := vkImageCreateInfo{
-		sType:         vkStructureTypeImageCreateInfo,
-		imageType:     vkImageType2D,
-		format:        format,
-		extent:        vkExtent3D{width: uint32(width), height: uint32(height), depth: 1},
-		mipLevels:     1,
-		arrayLayers:   1,
-		samples:       vkSampleCount1Bit,
-		tiling:        vkImageTilingOptimal,
-		usage:         vkImageUsageTransferDstBit | vkImageUsageSampledBit,
-		sharingMode:   vkSharingModeExclusive,
-		initialLayout: vkImageLayoutUndefined,
+	info := vk.VkImageCreateInfo{
+		SType:         vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		ImageType:     vk.VK_IMAGE_TYPE_2D,
+		Format:        format,
+		Extent:        vk.VkExtent3D{Width: uint32(width), Height: uint32(height), Depth: 1},
+		MipLevels:     1,
+		ArrayLayers:   1,
+		Samples:       vk.VK_SAMPLE_COUNT_1_BIT,
+		Tiling:        vk.VK_IMAGE_TILING_OPTIMAL,
+		Usage:         vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT | vk.VK_IMAGE_USAGE_SAMPLED_BIT,
+		SharingMode:   vk.VK_SHARING_MODE_EXCLUSIVE,
+		InitialLayout: vk.VK_IMAGE_LAYOUT_UNDEFINED,
 	}
 	var img uint64
-	if rc := b.vk.createImage(b.device, &info, 0, &img); rc != vkSuccess {
+	if rc := vk.VkCreateImage(b.device, &info, 0, &img); rc != vk.VK_SUCCESS {
 		return vkTexture{}, fmt.Errorf("vulkan: vkCreateImage: %d", rc)
 	}
-	var reqs vkMemoryRequirements
-	b.vk.getImageMemoryRequirements(b.device, img, &reqs)
-	memType, err := b.findMemoryType(reqs.memoryTypeBits, vkMemoryPropertyDeviceLocalBit)
+	var reqs vk.VkMemoryRequirements
+	vk.VkGetImageMemoryRequirements(b.device, img, &reqs)
+	memType, err := vk.FindMemoryType(&b.memProps, reqs.MemoryTypeBits, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
 	if err != nil {
-		b.vk.destroyImage(b.device, img, 0)
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, err
 	}
-	alloc := vkMemoryAllocateInfo{
-		sType:           vkStructureTypeMemoryAllocateInfo,
-		allocationSize:  reqs.size,
-		memoryTypeIndex: memType,
+	alloc := vk.VkMemoryAllocateInfo{
+		SType:           vk.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		AllocationSize:  reqs.Size,
+		MemoryTypeIndex: memType,
 	}
 	var mem uint64
-	if rc := b.vk.allocateMemory(b.device, &alloc, 0, &mem); rc != vkSuccess {
-		b.vk.destroyImage(b.device, img, 0)
+	if rc := vk.VkAllocateMemory(b.device, &alloc, 0, &mem); rc != vk.VK_SUCCESS {
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, fmt.Errorf("vulkan: vkAllocateMemory(image): %d", rc)
 	}
-	if rc := b.vk.bindImageMemory(b.device, img, mem, 0); rc != vkSuccess {
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyImage(b.device, img, 0)
+	if rc := vk.VkBindImageMemory(b.device, img, mem, 0); rc != vk.VK_SUCCESS {
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, fmt.Errorf("vulkan: vkBindImageMemory: %d", rc)
 	}
-	viewInfo := vkImageViewCreateInfo{
-		sType:    vkStructureTypeImageViewCreateInfo,
-		image:    img,
-		viewType: vkImageViewType2D,
-		format:   format,
-		subresourceRange: vkImageSubresourceRange{
-			aspectMask: vkImageAspectColorBit,
-			levelCount: 1,
-			layerCount: 1,
-		},
+	viewInfo := vk.VkImageViewCreateInfo{
+		SType:            vk.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		Image:            img,
+		ViewType:         vk.VK_IMAGE_VIEW_TYPE_2D,
+		Format:           format,
+		SubresourceRange: [5]uint32{vk.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
 	}
 	var view uint64
-	if rc := b.vk.createImageView(b.device, &viewInfo, 0, &view); rc != vkSuccess {
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyImage(b.device, img, 0)
+	if rc := vk.VkCreateImageView(b.device, &viewInfo, 0, &view); rc != vk.VK_SUCCESS {
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, fmt.Errorf("vulkan: vkCreateImageView: %d", rc)
 	}
 	linSet, err := b.allocateDescriptorSet(view, b.linearSampler)
 	if err != nil {
-		b.vk.destroyImageView(b.device, view, 0)
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyImage(b.device, img, 0)
+		vk.VkDestroyImageView(b.device, view, 0)
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, err
 	}
 	nearSet, err := b.allocateDescriptorSet(view, b.nearestSampler)
 	if err != nil {
-		b.vk.freeDescriptorSets(b.device, b.descPool, 1, &linSet)
-		b.vk.destroyImageView(b.device, view, 0)
-		b.vk.freeMemory(b.device, mem, 0)
-		b.vk.destroyImage(b.device, img, 0)
+		vk.VkFreeDescriptorSets(b.device, b.descPool, 1, &linSet)
+		vk.VkDestroyImageView(b.device, view, 0)
+		vk.VkFreeMemory(b.device, mem, 0)
+		vk.VkDestroyImage(b.device, img, 0)
 		return vkTexture{}, err
 	}
 	bpp := int64(4)
-	if format == vkFormatR8UNorm {
+	if format == vk.VK_FORMAT_R8_UNORM {
 		bpp = 1
 	}
 	return vkTexture{
@@ -216,19 +204,19 @@ func (b *androidVulkanBackend) destroyTexture(t *vkTexture) {
 		return
 	}
 	if t.linearSet != 0 {
-		b.vk.freeDescriptorSets(b.device, b.descPool, 1, &t.linearSet)
+		vk.VkFreeDescriptorSets(b.device, b.descPool, 1, &t.linearSet)
 	}
 	if t.nearestSet != 0 {
-		b.vk.freeDescriptorSets(b.device, b.descPool, 1, &t.nearestSet)
+		vk.VkFreeDescriptorSets(b.device, b.descPool, 1, &t.nearestSet)
 	}
 	if t.view != 0 {
-		b.vk.destroyImageView(b.device, t.view, 0)
+		vk.VkDestroyImageView(b.device, t.view, 0)
 	}
 	if t.image != 0 {
-		b.vk.destroyImage(b.device, t.image, 0)
+		vk.VkDestroyImage(b.device, t.image, 0)
 	}
 	if t.memory != 0 {
-		b.vk.freeMemory(b.device, t.memory, 0)
+		vk.VkFreeMemory(b.device, t.memory, 0)
 	}
 	*t = vkTexture{}
 }
@@ -251,78 +239,78 @@ func (b *androidVulkanBackend) uploadTextureRegion(dstImage uint64, x, y, w, h, 
 		}
 	}
 
-	b.vk.resetCommandBuffer(b.uploadCmd, 0)
-	begin := vkCommandBufferBeginInfo{
-		sType: vkStructureTypeCommandBufferBeginInfo,
-		flags: vkCommandBufferUsageOneTimeSubmit,
+	vk.VkResetCommandBuffer(b.uploadCmd, 0)
+	begin := vk.VkCommandBufferBeginInfo{
+		SType: vk.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		Flags: vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
 	}
-	if rc := b.vk.beginCommandBuffer(b.uploadCmd, &begin); rc != vkSuccess {
+	if rc := vk.VkBeginCommandBuffer(b.uploadCmd, &begin); rc != vk.VK_SUCCESS {
 		return fmt.Errorf("vulkan: begin upload cmd: %d", rc)
 	}
-	oldLayout := vkImageLayoutShaderReadOnlyOptimal
-	srcStage := vkPipelineStageFragmentShaderBit
-	srcAccess := vkAccessShaderReadBit
+	oldLayout := uint32(vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+	srcStage := uint32(vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+	srcAccess := uint32(vk.VK_ACCESS_SHADER_READ_BIT)
 	if initial {
-		oldLayout = vkImageLayoutUndefined
-		srcStage = vkPipelineStageTopOfPipeBit
+		oldLayout = vk.VK_IMAGE_LAYOUT_UNDEFINED
+		srcStage = vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
 		srcAccess = 0
 	}
-	toDst := vkImageMemoryBarrier{
-		sType:               vkStructureTypeImageMemoryBarrier,
-		srcAccessMask:       srcAccess,
-		dstAccessMask:       vkAccessTransferWriteBit,
-		oldLayout:           oldLayout,
-		newLayout:           vkImageLayoutTransferDstOptimal,
-		srcQueueFamilyIndex: vkQueueFamilyIgnored,
-		dstQueueFamilyIndex: vkQueueFamilyIgnored,
-		image:               dstImage,
-		subresourceRange: vkImageSubresourceRange{
-			aspectMask: vkImageAspectColorBit,
-			levelCount: 1,
-			layerCount: 1,
+	toDst := vk.VkImageMemoryBarrier{
+		SType:               vk.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		SrcAccessMask:       srcAccess,
+		DstAccessMask:       vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+		OldLayout:           oldLayout,
+		NewLayout:           vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		SrcQueueFamilyIndex: vk.VK_QUEUE_FAMILY_IGNORED,
+		DstQueueFamilyIndex: vk.VK_QUEUE_FAMILY_IGNORED,
+		Image:               dstImage,
+		SubresourceRange: vk.VkImageSubresourceRange{
+			AspectMask: vk.VK_IMAGE_ASPECT_COLOR_BIT,
+			LevelCount: 1,
+			LayerCount: 1,
 		},
 	}
-	b.vk.cmdPipelineBarrier(b.uploadCmd, srcStage, vkPipelineStageTransferBit, 0, 0, 0, 0, 0, 1, &toDst)
+	vk.VkCmdPipelineBarrier(b.uploadCmd, srcStage, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nil, 0, nil, 1, &toDst)
 
-	region := vkBufferImageCopy{
-		imageSubresource: vkImageSubresourceLayers{
-			aspectMask: vkImageAspectColorBit,
-			layerCount: 1,
+	region := vk.VkBufferImageCopy{
+		ImageSubresource: vk.VkImageSubresourceLayers{
+			AspectMask: vk.VK_IMAGE_ASPECT_COLOR_BIT,
+			LayerCount: 1,
 		},
-		imageOffset: vkOffset3D{x: int32(x), y: int32(y)},
-		imageExtent: vkExtent3D{width: uint32(w), height: uint32(h), depth: 1},
+		ImageOffset: vk.VkOffset3D{X: int32(x), Y: int32(y)},
+		ImageExtent: vk.VkExtent3D{Width: uint32(w), Height: uint32(h), Depth: 1},
 	}
-	b.vk.cmdCopyBufferToImage(b.uploadCmd, b.stagingBuf, dstImage, vkImageLayoutTransferDstOptimal, 1, &region)
+	vk.VkCmdCopyBufferToImage(b.uploadCmd, b.stagingBuf, dstImage, vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region)
 
-	toRead := vkImageMemoryBarrier{
-		sType:               vkStructureTypeImageMemoryBarrier,
-		srcAccessMask:       vkAccessTransferWriteBit,
-		dstAccessMask:       vkAccessShaderReadBit,
-		oldLayout:           vkImageLayoutTransferDstOptimal,
-		newLayout:           vkImageLayoutShaderReadOnlyOptimal,
-		srcQueueFamilyIndex: vkQueueFamilyIgnored,
-		dstQueueFamilyIndex: vkQueueFamilyIgnored,
-		image:               dstImage,
-		subresourceRange: vkImageSubresourceRange{
-			aspectMask: vkImageAspectColorBit,
-			levelCount: 1,
-			layerCount: 1,
+	toRead := vk.VkImageMemoryBarrier{
+		SType:               vk.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		SrcAccessMask:       vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+		DstAccessMask:       vk.VK_ACCESS_SHADER_READ_BIT,
+		OldLayout:           vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		NewLayout:           vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		SrcQueueFamilyIndex: vk.VK_QUEUE_FAMILY_IGNORED,
+		DstQueueFamilyIndex: vk.VK_QUEUE_FAMILY_IGNORED,
+		Image:               dstImage,
+		SubresourceRange: vk.VkImageSubresourceRange{
+			AspectMask: vk.VK_IMAGE_ASPECT_COLOR_BIT,
+			LevelCount: 1,
+			LayerCount: 1,
 		},
 	}
-	b.vk.cmdPipelineBarrier(b.uploadCmd, vkPipelineStageTransferBit, vkPipelineStageFragmentShaderBit, 0, 0, 0, 0, 0, 1, &toRead)
-	if rc := b.vk.endCommandBuffer(b.uploadCmd); rc != vkSuccess {
+	vk.VkCmdPipelineBarrier(b.uploadCmd, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nil, 0, nil, 1, &toRead)
+	if rc := vk.VkEndCommandBuffer(b.uploadCmd); rc != vk.VK_SUCCESS {
 		return fmt.Errorf("vulkan: end upload cmd: %d", rc)
 	}
 	cmd := b.uploadCmd
-	submit := vkSubmitInfo{
-		sType:              vkStructureTypeSubmitInfo,
-		commandBufferCount: 1,
-		pCommandBuffers:    &cmd,
+	submit := vk.VkSubmitInfo{
+		SType:              vk.VK_STRUCTURE_TYPE_SUBMIT_INFO,
+		CommandBufferCount: 1,
+		PCommandBuffers:    &cmd,
 	}
-	if rc := b.vk.queueSubmit(b.queue, 1, &submit, 0); rc != vkSuccess {
+	if rc := vk.VkQueueSubmit(b.queue, 1, &submit, 0); rc != vk.VK_SUCCESS {
 		return fmt.Errorf("vulkan: submit upload cmd: %d", rc)
 	}
-	b.vk.queueWaitIdle(b.queue)
+	vk.VkQueueWaitIdle(b.queue)
 	return nil
 }
 
@@ -368,7 +356,7 @@ func (b *androidVulkanBackend) ensureFullAtlas() error {
 	if err != nil {
 		return err
 	}
-	tex, err := b.createTexture(w, h, vkFormatR8G8B8A8UNorm)
+	tex, err := b.createTexture(w, h, vk.VK_FORMAT_R8G8B8A8_UNORM)
 	if err != nil {
 		return err
 	}
@@ -410,7 +398,7 @@ func (b *androidVulkanBackend) imageTexture(batch render.Batch) (vkTexture, erro
 			}
 		}
 	}
-	tex, err := b.createTexture(w, h, vkFormatR8G8B8A8UNorm)
+	tex, err := b.createTexture(w, h, vk.VK_FORMAT_R8G8B8A8_UNORM)
 	if err != nil {
 		return vkTexture{}, err
 	}
@@ -468,7 +456,7 @@ func (b *androidVulkanBackend) waitAllSlots() {
 	if b.device == 0 {
 		return
 	}
-	b.vk.deviceWaitIdle(b.device)
+	vk.VkDeviceWaitIdle(b.device)
 }
 
 var _ image.Image = (*image.RGBA)(nil)

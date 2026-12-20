@@ -24,7 +24,10 @@ type Renderer struct {
 // masks, so most desktop windows never allocate its 16 MiB image.
 func New() *Renderer { return &Renderer{} }
 
+// Kind reports [render.Software].
 func (renderer *Renderer) Kind() render.Kind { return render.Software }
+
+// Close releases the lazily allocated bitmap font atlas and scratch command buffer.
 func (renderer *Renderer) Close() error {
 	renderer.atlas, renderer.scaled = nil, nil
 	return nil
@@ -37,6 +40,8 @@ func Open(preference render.Kind, hardware render.Constructor) (render.Selection
 		Hardware: hardware}).Open(preference)
 }
 
+// RenderScaled rasterizes frame into dst, scaling commands from logical frame
+// dimensions to dst.Bounds().
 func (renderer *Renderer) RenderScaled(frame ui.Frame, dst *image.RGBA) error {
 	if dst == nil || frame.Width <= 0 || frame.Height <= 0 {
 		return fmt.Errorf("invalid scaled UI target")
@@ -120,6 +125,8 @@ func isFullOpaqueFill(c ui.DrawCommand, region image.Rectangle) bool {
 	return false
 }
 
+// Render rasterizes frame into dst, which must have origin (0, 0) and
+// dimensions matching frame.
 func (renderer *Renderer) Render(frame ui.Frame, dst *image.RGBA) error {
 	if dst == nil {
 		return fmt.Errorf("software target dimensions do not match the UI frame")

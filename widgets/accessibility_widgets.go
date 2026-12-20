@@ -11,25 +11,30 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Label].
 func (w *Label) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleText, w.currentText()
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Badge].
 func (w *Badge) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name, n.Value = core.RoleStatus, w.Text, w.Text
 	n.State |= core.AccessibleReadOnly
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Separator].
 func (w *Separator) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleSeparator, w.Text
 	n.State |= core.AccessibleReadOnly
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Hyperlink].
 func (w *Hyperlink) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name, n.Value = core.RoleLink, w.Text, w.URL
 	n.Actions |= core.AccessibilityActivate
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], activating the hyperlink.
 func (w *Hyperlink) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if action == core.AccessibilityActivate {
 		w.Activate()
@@ -38,6 +43,7 @@ func (w *Hyperlink) PerformAccessibilityAction(action core.AccessibilityAction, 
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Button].
 func (w *Button) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleButton, w.Text
 	if w.Active {
@@ -46,6 +52,7 @@ func (w *Button) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityActivate
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], invoking [Button.OnClick].
 func (w *Button) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if action == core.AccessibilityActivate {
 		if w.OnClick != nil {
@@ -56,6 +63,7 @@ func (w *Button) PerformAccessibilityAction(action core.AccessibilityAction, _ s
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Checkbox].
 func (w *Checkbox) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleCheckbox, w.Text
 	if w.Checked {
@@ -67,6 +75,7 @@ func (w *Checkbox) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityActivate
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], toggling the checkbox.
 func (w *Checkbox) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if action == core.AccessibilityActivate {
 		if w.Indeterminate {
@@ -79,6 +88,7 @@ func (w *Checkbox) PerformAccessibilityAction(action core.AccessibilityAction, _
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Toggle].
 func (w *Toggle) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleSwitch, w.Text
 	if w.Value {
@@ -87,6 +97,7 @@ func (w *Toggle) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityActivate
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], toggling the switch.
 func (w *Toggle) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if action == core.AccessibilityActivate {
 		w.SetValue(!w.Value)
@@ -95,6 +106,7 @@ func (w *Toggle) PerformAccessibilityAction(action core.AccessibilityAction, _ s
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Slider].
 func (w *Slider) DescribeAccessibility(n *core.AccessibilityNode) {
 	minimum, maximum := w.bounds()
 	n.Role, n.Name, n.Value = core.RoleSlider, w.Text, w.formattedValue()
@@ -102,6 +114,7 @@ func (w *Slider) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityIncrement | core.AccessibilityDecrement | core.AccessibilitySetValue
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], stepping or setting the slider value.
 func (w *Slider) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	next := w.Value
 	switch action {
@@ -124,6 +137,7 @@ func (w *Slider) PerformAccessibilityAction(action core.AccessibilityAction, val
 	return true
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [SpinBox].
 func (w *SpinBox) DescribeAccessibility(n *core.AccessibilityNode) {
 	minimum, maximum := w.bounds()
 	n.Role, n.Name, n.Value = core.RoleSpinBox, w.Text, w.FormattedValue()
@@ -131,6 +145,7 @@ func (w *SpinBox) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityIncrement | core.AccessibilityDecrement | core.AccessibilitySetValue
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], stepping or setting the spin box value.
 func (w *SpinBox) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	next := w.Value
 	switch action {
@@ -151,11 +166,13 @@ func (w *SpinBox) PerformAccessibilityAction(action core.AccessibilityAction, va
 	return true
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [SegmentedControl].
 func (w *SegmentedControl) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Value = core.RoleTabList, w.SelectedID
 	n.Actions |= core.AccessibilityActivate | core.AccessibilityIncrement | core.AccessibilityDecrement | core.AccessibilitySetValue
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], cycling or selecting a segment.
 func (w *SegmentedControl) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	if len(w.Options) == 0 {
 		return false
@@ -176,6 +193,7 @@ func (w *SegmentedControl) PerformAccessibilityAction(action core.AccessibilityA
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Collapsible].
 func (w *Collapsible) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name = core.RoleCollapsible, w.Title
 	if w.Expanded {
@@ -184,6 +202,7 @@ func (w *Collapsible) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityActivate
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], toggling the collapsible section.
 func (w *Collapsible) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if action == core.AccessibilityActivate {
 		w.Toggle()
@@ -192,16 +211,19 @@ func (w *Collapsible) PerformAccessibilityAction(action core.AccessibilityAction
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [Toolbar].
 func (w *Toolbar) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role = core.RoleToolbar
 	n.Actions |= core.AccessibilityActivate
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [ColorPicker].
 func (w *ColorPicker) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Name, n.Value = core.RoleColorPicker, w.Text, w.Hex()
 	n.Actions |= core.AccessibilityActivate | core.AccessibilityIncrement | core.AccessibilityDecrement | core.AccessibilitySetValue
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], adjusting hue, setting hex, or opening the picker.
 func (w *ColorPicker) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	switch action {
 	case core.AccessibilitySetValue:
@@ -226,16 +248,19 @@ func (w *ColorPicker) PerformAccessibilityAction(action core.AccessibilityAction
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [InteractiveCanvas].
 func (w *InteractiveCanvas) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role = core.RoleCanvas
 	n.Value = w.OverlayBadge
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [SwatchGrid].
 func (w *SwatchGrid) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role, n.Value = core.RoleColorPicker, w.Selected.Hex()
 	n.Actions |= core.AccessibilityActivate | core.AccessibilityIncrement | core.AccessibilityDecrement | core.AccessibilitySetValue
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], cycling or setting the selected swatch.
 func (w *SwatchGrid) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	if len(w.Colors) == 0 {
 		return false
@@ -258,6 +283,7 @@ func (w *SwatchGrid) PerformAccessibilityAction(action core.AccessibilityAction,
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [LayerList].
 func (w *LayerList) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role = core.RoleList
 	if w.SelectedIndex >= 0 && w.SelectedIndex < len(w.Items) {
@@ -266,6 +292,7 @@ func (w *LayerList) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityIncrement | core.AccessibilityDecrement
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], moving layer selection up or down.
 func (w *LayerList) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if len(w.Items) == 0 {
 		return false
@@ -291,6 +318,7 @@ func (w *LayerList) PerformAccessibilityAction(action core.AccessibilityAction, 
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [FrameStrip].
 func (w *FrameStrip) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Role = core.RoleTabList
 	if w.SelectedIndex >= 0 && w.SelectedIndex < len(w.Items) {
@@ -299,6 +327,7 @@ func (w *FrameStrip) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.Actions |= core.AccessibilityIncrement | core.AccessibilityDecrement
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], stepping frame selection forward or backward.
 func (w *FrameStrip) PerformAccessibilityAction(action core.AccessibilityAction, _ string) bool {
 	if len(w.Items) == 0 {
 		return false
@@ -324,6 +353,7 @@ func (w *FrameStrip) PerformAccessibilityAction(action core.AccessibilityAction,
 	return false
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [ProgressBar].
 func (w *ProgressBar) DescribeAccessibility(n *core.AccessibilityNode) {
 	value := core.ClampFloat32(w.Value, 0, 1)
 	n.Role, n.Value = core.RoleProgressBar, w.percentString()
@@ -333,6 +363,7 @@ func (w *ProgressBar) DescribeAccessibility(n *core.AccessibilityNode) {
 	n.State |= core.AccessibleReadOnly
 }
 
+// DescribeAccessibility implements [core.AccessibleDescriber] for [TextField].
 func (w *TextField) DescribeAccessibility(n *core.AccessibilityNode) {
 	e := w.Editor()
 	n.Role, n.Name = core.RoleTextField, w.Placeholder
@@ -355,6 +386,7 @@ func (w *TextField) DescribeAccessibility(n *core.AccessibilityNode) {
 	}
 }
 
+// PerformAccessibilityAction implements [core.AccessibleActionHandler], replacing the text field value.
 func (w *TextField) PerformAccessibilityAction(action core.AccessibilityAction, value string) bool {
 	if action == core.AccessibilitySetValue && !w.ReadOnly && utf8.ValidString(value) {
 		if !w.Multiline {

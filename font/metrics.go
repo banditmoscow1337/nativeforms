@@ -27,6 +27,7 @@ func fallbackClusterAdvance(r rune, size float32) float32 {
 	return size * 0.6
 }
 
+// StringToRunesInto appends the runes of text to buf and returns the extended slice.
 func StringToRunesInto(text string, buf []rune) []rune {
 	for _, r := range text {
 		buf = append(buf, r)
@@ -133,7 +134,7 @@ func (ctx *Context) Advance(text string, request Spec) float32 {
 	spec := NormalSpec(request)
 	ctx.mu.Lock()
 	defer ctx.mu.Unlock()
-	key := layoutKey{spec: spec, text: text}
+	key := layoutKey{spec: layoutCacheSpec(spec), text: text}
 	if entry := ctx.layouts[key]; entry != nil {
 		ctx.layoutHits++
 		ctx.touchLayout(entry)
@@ -155,7 +156,7 @@ func (ctx *Context) CaretPositionsInto(text string, request Spec, dst []float32)
 	}
 	ctx.mu.Lock()
 	defer ctx.mu.Unlock()
-	key := layoutKey{spec: spec, text: text}
+	key := layoutKey{spec: layoutCacheSpec(spec), text: text}
 	if entry := ctx.layouts[key]; entry != nil && len(entry.line.Carets) == n+1 {
 		ctx.layoutHits++
 		ctx.touchLayout(entry)

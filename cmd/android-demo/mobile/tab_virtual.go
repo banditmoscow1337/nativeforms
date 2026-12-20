@@ -1,13 +1,51 @@
 package mobile
 
 import (
-	"fmt"
-
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
 	"github.com/banditmoscow1337/nativeforms/core"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
 )
 
+func (d *demoApp) ensureVirtualSuite() {
+	if d.virtualSuite != nil {
+		return
+	}
+	d.virtualSuite = demokit.NewVirtualSuite(d.host, demokit.VirtualOptions{
+		InitialCount:     10_000,
+		ListRowHeight:    48,
+		TableColumnWidth: 128,
+		TableHeaders:     demokit.DefaultMobileTableHeaders(),
+		TableNames:       demokit.DefaultMobileTableNames(),
+		TreeModel:        demokit.DefaultMobileTreeModel(d.icons),
+		InitialExpanded:  []string{"root-widgets", "w-controls", "root-virtual", "root-editors", "root-mobile"},
+		ExpandKeys:       []string{"root-widgets", "w-controls", "w-layouts", "w-creative", "root-virtual", "root-editors", "root-mobile"},
+		StackOpts: demokit.StackModelOptions{
+			Prefix:       "Row",
+			BaseHeight:   48,
+			LabelWidth:   110,
+			LabelHeight:  40,
+			DefaultValue: "Editable 0123456789",
+		},
+		InitLogKey:    "ed.init_log",
+		LogLinePrefix: "LOG",
+		BtnLogKey:     "ed.btn_log",
+		BtnClearKey:   "ed.btn_clear",
+	})
+	d.vListModel = d.virtualSuite.ListModel
+	d.vList = d.virtualSuite.List
+	d.vTableModel = d.virtualSuite.TableModel
+	d.vTable = d.virtualSuite.Table
+	d.vTreeModel = d.virtualSuite.TreeModel
+	d.vTree = d.virtualSuite.Tree
+	d.vStackModel = d.virtualSuite.StackModel
+	d.vStack = d.virtualSuite.Stack
+	d.vStackScroll = d.virtualSuite.StackScroll
+	d.outputPanel = d.virtualSuite.OutputPanel
+}
+
 func (d *demoApp) buildVirtualTab() core.Component {
+	d.ensureVirtualSuite()
+
 	root := ui.NewStack(core.Vertical, 8)
 	root.Padding = core.All(8)
 
@@ -15,61 +53,11 @@ func (d *demoApp) buildVirtualTab() core.Component {
 	bar := ui.NewStack(core.Horizontal, 6)
 	bar.UIState().SetFlexShrink(0)
 	bar.Add(
-		newFlexButtonKey("virt.btn_1k", func() { d.resizeVirtualModels(1000) }),
-		newFlexButtonKey("virt.btn_10k", func() { d.resizeVirtualModels(10000) }),
-		newFlexButtonKey("virt.btn_50k", func() { d.resizeVirtualModels(50000) }),
-		newFlexButtonKey("virt.btn_expand", func() {
-			exp := !d.vTree.Expanded["w-controls"]
-			for _, k := range []string{"root-widgets", "w-controls", "w-layouts", "w-creative", "root-virtual", "root-editors", "root-mobile"} {
-				d.vTree.SetExpanded(k, exp)
-			}
-		}),
+		d.virtualSuite.Btn1k,
+		d.virtualSuite.Btn10k,
+		d.virtualSuite.Btn50k,
+		d.virtualSuite.BtnExpand,
 	)
-
-	// VirtualList (default 10k)
-	d.vListModel = newDemoListModel(10_000, d.icons)
-	d.vList = ui.NewVirtualList(d.vListModel)
-	d.vList.RowHeight = 48
-	d.vList.UIState().SetFlex(1)
-	d.vList.OnSelect = func(id string) {
-		d.logf("VirtualList selected ID=%s", id)
-	}
-	d.vList.UIState().SetContextMenuBuilder(func(_, _ float32) []core.MenuItem {
-		sel := d.vList.SelectedID
-		return []core.MenuItem{
-			{ID: "top", Label: "Scroll to Top", Action: func() { d.vList.ScrollTo(0) }},
-			{ID: "bottom", Label: "Scroll to Bottom", Action: func() { d.vList.ScrollTo(max(0, d.vListModel.Len()-1)) }},
-			{ID: "copy", Label: "Copy ID (" + nonEmpty(sel, "none") + ")", Disabled: sel == "", Action: func() {
-				d.copyToClipboard(sel)
-			}},
-		}
-	})
-
-	// VirtualTable (5 columns, 2D touch scroll + sticky header)
-	d.vTableModel = newDemoTableModel(10_000, d.icons)
-	d.vTable = ui.NewVirtualTable(d.vTableModel)
-	d.vTable.ColumnWidth = 128
-	d.vTable.UIState().SetFlex(1)
-	d.vTable.OnSelect = func(id string) {
-		d.logf("VirtualTable selected %s", id)
-	}
-
-	// VirtualTree (full widget taxonomy)
-	d.vTreeModel = newDemoTreeModel(d.icons)
-	d.vTree = ui.NewVirtualTree(d.vTreeModel)
-	d.vTree.UIState().SetFlex(1)
-	for _, id := range []string{"root-widgets", "w-controls", "root-virtual", "root-editors", "root-mobile"} {
-		d.vTree.SetExpanded(id, true)
-	}
-	d.vTree.OnSelect = func(id string) {
-		d.logf("VirtualTree: %s", d.vTreeModel.Label(id))
-	}
-
-	// VirtualStack (recycled editable rows inside ScrollPanel)
-	d.vStackModel = newDemoStackModel(10_000)
-	d.vStack = ui.NewVirtualStack(d.vStackModel)
-	d.vStackScroll = ui.NewScrollPanel(d.vStack)
-	d.vStackScroll.UIState().SetFlex(1)
 
 	// Mobile-friendly sub-view switcher so each virtual view gets full viewport height.
 	d.vList.SetVisible(true)
@@ -118,11 +106,7 @@ func (d *demoApp) selectVirtualSubView(id string) {
 }
 
 func (d *demoApp) resizeVirtualModels(count int) {
-	d.vListModel.resize(count)
-	d.vList.ModelChanged()
-	d.vTableModel.resize(count)
-	d.vTable.ModelChanged()
-	d.vStackModel.resize(count, fmt.Sprintf("Row[%dk]", count/1000))
-	d.vStack.ModelChanged()
-	d.logf("Virtual models resized to %d items", count)
+	if d.virtualSuite != nil {
+		d.virtualSuite.Resize(count)
+	}
 }

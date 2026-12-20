@@ -272,9 +272,16 @@ func (lm *LanguageManager) MeasureKeyMax(state *State, key string, spec font.Spe
 // State Localization & Sizing Methods
 // ---------------------------------------------------------------------------
 
-func (state *State) TextKey() string                    { return state.textKey }
-func (state *State) TooltipKey() string                 { return state.tooltipKey }
-func (state *State) PlaceholderKey() string             { return state.placeholderKey }
+// TextKey returns the component's bound primary localization key.
+func (state *State) TextKey() string { return state.textKey }
+
+// TooltipKey returns the component's bound tooltip localization key.
+func (state *State) TooltipKey() string { return state.tooltipKey }
+
+// PlaceholderKey returns the component's bound placeholder localization key.
+func (state *State) PlaceholderKey() string { return state.placeholderKey }
+
+// LocaleSizePolicy returns the component's active [LocaleSizePolicy].
 func (state *State) LocaleSizePolicy() LocaleSizePolicy { return state.localeSizePolicy }
 
 // SetTextKey binds a primary localization key to the component and immediately
@@ -518,6 +525,8 @@ func applyComponentLocale(component Component, lm *LanguageManager) {
 	}
 }
 
+// TranslateMenuItems updates the Label of every [MenuItem] in items that has
+// a non-empty LabelKey using lm.
 func TranslateMenuItems(items []MenuItem, lm *LanguageManager) {
 	for i := range items {
 		if items[i].LabelKey != "" {

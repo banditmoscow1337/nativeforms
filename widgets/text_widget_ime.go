@@ -53,6 +53,7 @@ func absFloat32(x float32) float32 {
 	return x
 }
 
+// TextInputSnapshot returns the surrounding text and selection window for IME input; implements [core.TextInputClient].
 func (f *TextField) TextInputSnapshot(maxBytes int) (core.TextInputState, bool) {
 	if f.ReadOnly {
 		return core.TextInputState{}, false
@@ -86,6 +87,7 @@ func (f *TextField) validByteRange(text string, start, end int) bool {
 		utf8.ValidString(text[:start]) && utf8.ValidString(text[:end])
 }
 
+// ReplaceTextRange replaces the UTF-8 byte range [start, end) with value after validation; implements [core.TextInputClient].
 func (f *TextField) ReplaceTextRange(start, end int, value string) bool {
 	if f.ReadOnly || !utf8.ValidString(value) {
 		return false
@@ -112,6 +114,7 @@ func (f *TextField) ReplaceTextRange(start, end int, value string) bool {
 	return false
 }
 
+// SelectTextRange sets the selection to the UTF-8 byte range [start, end); implements [core.TextInputClient].
 func (f *TextField) SelectTextRange(start, end int) bool {
 	if f.ReadOnly {
 		return false
@@ -126,13 +129,16 @@ func (f *TextField) SelectTextRange(start, end int) bool {
 	return true
 }
 
+// TextInputComposing reports whether an IME composition is active; implements [core.TextInputClient].
 func (f *TextField) TextInputComposing() bool { return f.composing }
 
+// ResetCaretBlink makes the caret visible immediately and invalidates paint; implements [core.TextInputClient].
 func (f *TextField) ResetCaretBlink() {
 	f.caretVisible = true
 	f.InvalidatePaint()
 }
 
+// BlinkCaret toggles caret visibility and invalidates paint; implements [core.TextInputClient].
 func (f *TextField) BlinkCaret() { f.caretVisible = !f.caretVisible; f.InvalidatePaint() }
 
 func (f *TextField) changed() {

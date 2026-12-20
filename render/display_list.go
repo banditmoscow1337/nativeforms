@@ -1,5 +1,3 @@
-// Package render defines the frame, resource and batching contract shared by
-// the software renderer and the engine's Vulkan adapter.
 package render
 
 import (
@@ -19,6 +17,8 @@ type DisplayList struct {
 	damage        image.Rectangle
 }
 
+// Size returns the logical viewport dimensions of the display list, or
+// image.Point{} if list is nil.
 func (list *DisplayList) Size() image.Point {
 	if list == nil {
 		return image.Point{}
@@ -54,6 +54,8 @@ func cloneCommands(commands []ui.DrawCommand) []ui.DrawCommand {
 	return result
 }
 
+// Freeze validates and snapshots frame into an immutable [DisplayList],
+// computing conservative damage relative to previous.
 func Freeze(frame ui.Frame, previous *DisplayList) (*DisplayList, error) {
 	if frame.Width <= 0 || frame.Height <= 0 {
 		return nil, fmt.Errorf("render: invalid frame dimensions %d x %d", frame.Width, frame.Height)

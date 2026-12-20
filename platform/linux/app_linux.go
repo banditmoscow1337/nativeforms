@@ -15,6 +15,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/platform"
 )
 
+// TrayOptions configures the Linux StatusNotifierItem system tray icon and menu.
 type TrayOptions = platform.TrayOptions
 
 type appWindow interface {
@@ -47,8 +48,10 @@ type App struct {
 
 var appMu sync.Mutex
 
+// NewApp creates a Linux [App] multiplexing X11 and Wayland windows on one UI thread.
 func NewApp() *App { return &App{wakeFD: -1} }
 
+// SetTray installs or updates the Linux StatusNotifierItem tray icon and DBusMenu.
 func (a *App) SetTray(options TrayOptions) error {
 	if a == nil {
 		return fmt.Errorf("linux: nil app")
@@ -85,6 +88,7 @@ func (a *App) SetTray(options TrayOptions) error {
 	return nil
 }
 
+// RemoveTray unregisters the Linux StatusNotifierItem tray host.
 func (a *App) RemoveTray() {
 	if a == nil {
 		return
@@ -100,6 +104,29 @@ func (a *App) RemoveTray() {
 	a.wake()
 }
 
+// TrayAnchor returns false on Linux where StatusNotifierItem does not expose icon geometry.
+func (a *App) TrayAnchor() (ui.Rect, bool) { return ui.Rect{}, false }
+
+// SetTrayTitle updates the tray title when a tray item is active.
+func (a *App) SetTrayTitle(title string) {
+	if a == nil {
+		return
+	}
+	a.trayMu.Lock()
+	host := a.trayHost
+	var updated TrayOptions
+	hasTray := a.tray != nil
+	if hasTray {
+		a.tray.Title = title
+		updated = *a.tray
+	}
+	a.trayMu.Unlock()
+	if hasTray && host != nil {
+		host.update(updated)
+	}
+}
+
+// Tray returns the currently configured [TrayOptions] and whether a tray item is active.
 func (a *App) Tray() (TrayOptions, bool) {
 	if a == nil {
 		return TrayOptions{}, false
@@ -167,8 +194,14 @@ func (a *App) wake() {
 	a.wakeMu.Unlock()
 }
 
+// Post schedules fn to run on the Linux UI thread and wakes the epoll loop.
+// It is safe for concurrent use.
 func (a *App) Post(fn func()) { a.queue.Post(fn) }
-func (a *App) Quit()          { a.queue.Quit() }
+
+// Quit requests termination of [App.Run] and wakes the epoll loop.
+// It is safe for concurrent use.
+func (a *App) Quit() { a.queue.Quit() }
+
 func (a *App) fail(err error) {
 	if a.runErr == nil {
 		a.runErr = err
@@ -176,6 +209,8 @@ func (a *App) fail(err error) {
 	a.Quit()
 }
 
+// Run locks the calling goroutine to an OS thread, starts registered windows,
+// and runs the epoll event loop until [App.Quit] is called.
 func (a *App) Run() error {
 	if a == nil {
 		return fmt.Errorf("linux: nil app")

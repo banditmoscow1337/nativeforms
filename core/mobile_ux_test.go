@@ -157,3 +157,58 @@ func TestOpenDialogCompactBottomSheetAndDismissal(t *testing.T) {
 		t.Fatalf("expected swipe-down >= 64dp to dismiss bottom sheet, got %d", m.PopupCount())
 	}
 }
+
+func TestBottomSheetRespectsIMEInsets(t *testing.T) {
+	const vpW, vpH = 390, 844
+	const topSafe, bottomSafe = float32(44), float32(34)
+	const imeBottom = float32(300)
+
+	m := New()
+	defer m.Close()
+	m.SetInteractive(true)
+	m.SetSafeAreaInsets(Insets{Top: topSafe, Bottom: bottomSafe})
+	m.SetRoot(newHitTestStub())
+	m.BeginFrame(vpW, vpH, 0)
+
+	content := newHitTestStub()
+	content.SetPreferredSize(Vec2{X: vpW, Y: 220})
+	m.OpenBottomSheet(content, 0)
+	m.BeginFrame(vpW, vpH, 0)
+
+	// Without IME: content sits above the bottom safe-area inset.
+	if got := content.Bounds().Y + content.Bounds().H; got != vpH-bottomSafe {
+		t.Fatalf("without IME content bottom = %v, want %v", got, vpH-bottomSafe)
+	}
+
+	// With IME active: sheet shifts above keyboard and safeBottom() becomes 0 (no double gap).
+	m.SetIMEInsets(Insets{Bottom: imeBottom})
+	m.BeginFrame(vpW, vpH, 0)
+	wantBottom := vpH - imeBottom
+	if got := content.Bounds().Y + content.Bounds().H; got != wantBottom {
+		t.Fatalf("with IME content bottom = %v, want %v", got, wantBottom)
+	}
+	if content.Bounds().H != 220 {
+		t.Fatalf("with IME content height = %v, want 220", content.Bounds().H)
+	}
+
+	// Tall content with IME active is clamped between top safe area and keyboard top.
+	content.SetPreferredSize(Vec2{X: vpW, Y: 600})
+	m.InvalidateLayout()
+	m.BeginFrame(vpW, vpH, 0)
+	wantSheetH := (vpH - imeBottom) - topSafe
+	wantContentH := wantSheetH - bottomSheetHandleHeight
+	if got := content.Bounds().H; got != wantContentH {
+		t.Fatalf("clamped content height = %v, want %v", got, wantContentH)
+	}
+	if got := content.Bounds().Y + content.Bounds().H; got != wantBottom {
+		t.Fatalf("clamped content bottom = %v, want %v", got, wantBottom)
+	}
+
+	// Closing IME restores bottom safe-area inset.
+	content.SetPreferredSize(Vec2{X: vpW, Y: 220})
+	m.SetIMEInsets(Insets{})
+	m.BeginFrame(vpW, vpH, 0)
+	if got := content.Bounds().Y + content.Bounds().H; got != vpH-bottomSafe {
+		t.Fatalf("after IME close content bottom = %v, want %v", got, vpH-bottomSafe)
+	}
+}

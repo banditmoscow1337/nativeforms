@@ -11,6 +11,49 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+// TextHighlightSpan describes an inline highlight capsule over rune range [Start, End).
+type TextHighlightSpan struct {
+	Start, End int
+	Background core.Color
+	TextColor  core.Color
+	Radius     float32
+}
+
+// UTF16SpanToRunes converts a UTF-16 code-unit range [startUTF16, endUTF16)
+// in text into a rune-index range [startRune, endRune).
+func UTF16SpanToRunes(text string, startUTF16, endUTF16 int) (int, int) {
+	if startUTF16 < 0 {
+		startUTF16 = 0
+	}
+	if endUTF16 < startUTF16 {
+		endUTF16 = startUTF16
+	}
+	startRune, endRune := -1, -1
+	utf16Pos, runePos := 0, 0
+	for _, r := range text {
+		if startRune < 0 && utf16Pos >= startUTF16 {
+			startRune = runePos
+		}
+		if endRune < 0 && utf16Pos >= endUTF16 {
+			endRune = runePos
+			break
+		}
+		if r >= 0x10000 {
+			utf16Pos += 2
+		} else {
+			utf16Pos++
+		}
+		runePos++
+	}
+	if startRune < 0 {
+		startRune = runePos
+	}
+	if endRune < 0 {
+		endRune = runePos
+	}
+	return startRune, endRune
+}
+
 func recycleTextField(f *TextField) {
 	if f == nil || f.Parent() != nil || f.Manager() != nil {
 		return
@@ -18,6 +61,7 @@ func recycleTextField(f *TextField) {
 	f.OnChange = nil
 	f.OnSubmit = nil
 	f.Validate = nil
+	f.highlights = nil
 	f.layoutCache = nil
 	f.compositionCache = nil
 	f.compositionBase = nil
@@ -30,6 +74,7 @@ func (f *TextField) Close() {
 	recycleTextField(f)
 }
 
+// ReleaseDetached releases retained caches and callbacks when the field is detached from the tree.
 func (f *TextField) ReleaseDetached() {
 	recycleTextField(f)
 }
@@ -66,6 +111,7 @@ type TextField struct {
 	snapVersion                      uint64
 	snapCaret, snapAnchor, snapMax   int
 	snapState                        core.TextInputState
+	highlights                       []TextHighlightSpan
 	touchSelection                   bool
 	dragHandle                       uint8
 	selectionPopup                   core.PopupID
@@ -95,8 +141,10 @@ func NewTextArea(text string, onChange func(string)) *TextField {
 	return f
 }
 
+// Editor returns the backing [TextEditor] after synchronizing external [TextField.Text] and [TextField.Cursor] edits.
 func (f *TextField) Editor() *TextEditor { f.syncExternal(); return f.editor }
 
+// CommitEditor synchronizes direct mutations made on [TextField.Editor] back into the field and fires [TextField.OnChange].
 func (f *TextField) CommitEditor() {
 	if f.editor != nil && f.editor.Text != f.Text {
 		if f.layoutCache != nil && f.editor.version == f.layoutCache.version {
@@ -106,6 +154,7 @@ func (f *TextField) CommitEditor() {
 	}
 }
 
+// SetText replaces the field text, resets composition state, invalidates layout or paint, and invokes [TextField.OnChange].
 func (f *TextField) SetText(text string) {
 	if text == f.Text {
 		return
@@ -129,6 +178,7 @@ func (f *TextField) SetText(text string) {
 	}
 }
 
+// SetPlaceholder updates the placeholder text shown when empty and invalidates layout or paint.
 func (f *TextField) SetPlaceholder(placeholder string) {
 	if f.Placeholder == placeholder {
 		return
@@ -141,6 +191,7 @@ func (f *TextField) SetPlaceholder(placeholder string) {
 	}
 }
 
+// SetReadOnly toggles read-only mode and invalidates paint.
 func (f *TextField) SetReadOnly(readOnly bool) {
 	if f.ReadOnly == readOnly {
 		return
@@ -149,6 +200,7 @@ func (f *TextField) SetReadOnly(readOnly bool) {
 	f.InvalidatePaint()
 }
 
+// SetPassword toggles password masking, clears cached text layout, and invalidates paint.
 func (f *TextField) SetPassword(password bool) {
 	if f.Password == password {
 		return
@@ -159,6 +211,7 @@ func (f *TextField) SetPassword(password bool) {
 	f.InvalidatePaint()
 }
 
+// SetMultiline switches between single-line and multi-line editing and invalidates layout.
 func (f *TextField) SetMultiline(multiline bool) {
 	if f.Multiline == multiline {
 		return
@@ -169,10 +222,12 @@ func (f *TextField) SetMultiline(multiline bool) {
 	f.InvalidateLayout()
 }
 
+// SetValidate sets the optional validation predicate called before accepting edits.
 func (f *TextField) SetValidate(validate func(string) bool) {
 	f.Validate = validate
 }
 
+// SetFont updates the [font.Spec], clears cached layout, and invalidates layout.
 func (f *TextField) SetFont(spec font.Spec) {
 	if f.Font == spec {
 		return
@@ -181,6 +236,42 @@ func (f *TextField) SetFont(spec font.Spec) {
 	f.layoutCache = nil
 	f.compositionCache = nil
 	f.InvalidateLayout()
+}
+
+// SetHighlights sets inline highlight capsules (in rune indices) rendered behind
+// selection and text.
+func (f *TextField) SetHighlights(spans []TextHighlightSpan) {
+	if len(spans) == 0 {
+		if len(f.highlights) == 0 {
+			return
+		}
+		f.highlights = nil
+		f.InvalidatePaint()
+		return
+	}
+	next := make([]TextHighlightSpan, 0, len(spans))
+	for _, s := range spans {
+		if s.Start < 0 {
+			s.Start = 0
+		}
+		if s.End <= s.Start {
+			continue
+		}
+		if s.Background.A == 0 && s.TextColor.A == 0 {
+			continue
+		}
+		next = append(next, s)
+	}
+	if slices.Equal(f.highlights, next) {
+		return
+	}
+	f.highlights = next
+	f.InvalidatePaint()
+}
+
+// Highlights returns a copy of the active inline highlight spans.
+func (f *TextField) Highlights() []TextHighlightSpan {
+	return append([]TextHighlightSpan(nil), f.highlights...)
 }
 
 func (f *TextField) syncExternal() {
@@ -323,6 +414,7 @@ func (f *TextField) lines(r []rune, width float32, spec font.Spec) []textLine {
 	return result
 }
 
+// MeasureTextSize returns the intrinsic text field size for its content or placeholder; implements [core.TextSizeMeasurer].
 func (f *TextField) MeasureTextSize() core.Vec2 {
 	f.syncExternal()
 	spec := f.fontSpec()
@@ -347,6 +439,7 @@ func (f *TextField) MeasureTextSize() core.Vec2 {
 	return core.Vec2{X: width, Y: height}
 }
 
+// Measure computes the text field size under c; implements [core.Component].
 func (f *TextField) Measure(c core.Constraints) core.Vec2 {
 	f.syncExternal()
 	if f.AutoSize() {

@@ -128,6 +128,8 @@ func NewImageResource(source image.Image) (*ImageResource, error) {
 	return resource, nil
 }
 
+// Replace returns a new [ImageResource] sharing resource's ID with an
+// incremented version and pixels copied from source.
 func (resource *ImageResource) Replace(source image.Image) (*ImageResource, error) {
 	if resource == nil || resource.versions == nil {
 		return nil, fmt.Errorf("cannot replace an uninitialized image resource")
@@ -303,6 +305,7 @@ func copyImageSnapshot(source image.Image, version uint64) (*imageSnapshot, erro
 	return &imageSnapshot{version: version, width: width, height: height, pixels: pixels}, nil
 }
 
+// ID returns the unique identifier for resource, or 0 if resource is nil.
 func (resource *ImageResource) ID() uint64 {
 	if resource == nil {
 		return 0
@@ -310,6 +313,7 @@ func (resource *ImageResource) ID() uint64 {
 	return resource.id
 }
 
+// Version returns the current monotonic pixel snapshot version, or 0 if nil.
 func (resource *ImageResource) Version() uint64 {
 	s := resource.currentSnapshot()
 	if s == nil {
@@ -325,6 +329,8 @@ func (resource *ImageResource) BumpVersion() uint64 {
 	return v
 }
 
+// SetVersion advances the snapshot version to version if it is strictly greater
+// than the current version, returning true on success.
 func (resource *ImageResource) SetVersion(version uint64) bool {
 	s := resource.currentSnapshot()
 	if s == nil || version <= s.version {
@@ -339,6 +345,7 @@ func (resource *ImageResource) SetVersion(version uint64) bool {
 	return true
 }
 
+// Width returns the image width in pixels, or 0 if nil.
 func (resource *ImageResource) Width() int {
 	s := resource.currentSnapshot()
 	if s == nil {
@@ -347,6 +354,7 @@ func (resource *ImageResource) Width() int {
 	return s.width
 }
 
+// Height returns the image height in pixels, or 0 if nil.
 func (resource *ImageResource) Height() int {
 	s := resource.currentSnapshot()
 	if s == nil {
@@ -355,6 +363,7 @@ func (resource *ImageResource) Height() int {
 	return s.height
 }
 
+// Bounds returns the image rectangle [0, Width) x [0, Height), implementing [image.Image].
 func (resource *ImageResource) Bounds() image.Rectangle {
 	s := resource.currentSnapshot()
 	if s == nil {
@@ -373,6 +382,7 @@ func (resource *ImageResource) Pixels() []byte {
 	return s.pixels
 }
 
+// RGBAAt returns the premultiplied RGBA pixel at (x, y), or zero if out of bounds.
 func (resource *ImageResource) RGBAAt(x, y int) color.RGBA {
 	s := resource.currentSnapshot()
 	if s == nil || x < 0 || y < 0 || x >= s.width || y >= s.height {
@@ -386,4 +396,5 @@ func (resource *ImageResource) RGBAAt(x, y int) color.RGBA {
 // and backends can upload its immutable premultiplied pixels without copying.
 func (resource *ImageResource) ColorModel() color.Model { return color.RGBAModel }
 
+// At returns the pixel color at (x, y), implementing [image.Image].
 func (resource *ImageResource) At(x, y int) color.Color { return resource.RGBAAt(x, y) }

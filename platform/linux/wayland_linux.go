@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+// WaylandGlobal describes one global object advertised by the Wayland wl_registry.
 type WaylandGlobal struct {
 	Name      uint32
 	Interface string
@@ -38,6 +39,7 @@ func waylandPath() (string, error) {
 	return path, nil
 }
 
+// ProbeWayland connects to WAYLAND_DISPLAY and returns the compositor's advertised globals.
 func ProbeWayland() ([]WaylandGlobal, error) {
 	path, err := waylandPath()
 	if err != nil {

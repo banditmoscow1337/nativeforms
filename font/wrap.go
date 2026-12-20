@@ -25,6 +25,8 @@ func hasNonLFTextBreak(text string) bool {
 	return false
 }
 
+// NormalizeTextBreaks converts CRLF, CR, NEL, LS, and PS line breaks to '\n',
+// returning text unchanged when none are present.
 func NormalizeTextBreaks(text string) string {
 	if !hasNonLFTextBreak(text) {
 		return text
@@ -32,6 +34,8 @@ func NormalizeTextBreaks(text string) string {
 	return textBreakReplacer.Replace(text)
 }
 
+// HardTextBreak returns the length in runes (1 or 2) of a mandatory line break
+// starting at r[at], or 0 if none.
 func HardTextBreak(r []rune, at int) int {
 	if at >= len(r) {
 		return 0
@@ -122,18 +126,27 @@ func binarySearchLineEnd(r []rune, start, end int, width, size float32, fittedWi
 	return finishWrappedLineEnd(r, start, end, lo)
 }
 
+// WrappedLineEndAtlas returns the ending rune index in r[start:end] that fits
+// within width using bitmap atlas metrics.
 func WrappedLineEndAtlas(r []rune, start, end int, width, size float32) int {
 	return binarySearchLineEnd(r, start, end, width, size, func(mid int) float32 {
 		return fittedAtlasWidthRunes(r, start, mid, size)
 	})
 }
 
+// WrappedLineEndWith returns the ending rune index in r[start:end] that fits
+// within width using the supplied measure function.
 func WrappedLineEndWith(r []rune, start, end int, width, size float32, measure func(string, float32) float32) int {
 	return binarySearchLineEnd(r, start, end, width, size, func(mid int) float32 {
 		return fittedTextWidthWith(r, start, mid, size, measure)
 	})
 }
 
+// finishWrappedLineEnd resolves the final break index after binary search finds
+// the widest prefix lo: (1) prefer a legal break opportunity at or before lo;
+// (2) keep glued runs (NBSP/WJ) intact as a single unbreakable word; (3) fall
+// back to the nearest non-blocked grapheme before lo; (4) otherwise scan
+// forward so progress is always guaranteed.
 func finishWrappedLineEnd(r []rune, start, end, lo int) int {
 	fit := NearestGrapheme(r, lo)
 	for at := fit; at > start; at = PreviousGrapheme(r, at) {
@@ -167,10 +180,14 @@ func finishWrappedLineEnd(r []rune, start, end, lo int) int {
 	return end
 }
 
+// WrapText wraps text to fit within width at logical size using
+// [MeasureTextLine] and returns the newline-delimited result.
 func WrapText(text string, width, size float32) string {
 	return WrapTextWith(text, width, size, MeasureTextLine)
 }
 
+// EllipsizeTextWith collapses line breaks and truncates text on grapheme
+// boundaries with ellipsis so measure(result) <= width.
 func EllipsizeTextWith(text string, width float32, measure func(string) float32, ellipsis string) string {
 	if width <= 0 {
 		return ""
@@ -217,6 +234,8 @@ func EllipsizeTextWith(text string, width float32, measure func(string) float32,
 	return candidateAt(lo)
 }
 
+// WrapTextWith wraps text to fit within width at logical size using measure
+// and returns the newline-delimited result.
 func WrapTextWith(text string, width, size float32, measure func(string, float32) float32) string {
 	text = NormalizeTextBreaks(text)
 	if width <= 0 || size <= 0 {

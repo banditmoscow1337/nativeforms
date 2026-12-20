@@ -122,6 +122,7 @@ func (t *Tabs) selectTab(id string, notify bool) {
 	}
 }
 
+// Select activates the tab matching id, updates visibility and focus, and invokes [Tabs.OnChange].
 func (t *Tabs) Select(id string) { t.selectTab(id, true) }
 
 // Open adds a tab and selects it. IDs must be unique and nonempty.
@@ -221,6 +222,7 @@ func (t *Tabs) Move(id string, index int) bool {
 	return true
 }
 
+// SetDirty marks or clears the unsaved-changes indicator on tab id, returning true if changed.
 func (t *Tabs) SetDirty(id string, dirty bool) bool {
 	for i := range t.Tabs {
 		if t.Tabs[i].ID == id {
@@ -235,6 +237,7 @@ func (t *Tabs) SetDirty(id string, dirty bool) bool {
 	return false
 }
 
+// SetTabError marks or clears the error indicator on tab id, returning true if changed.
 func (t *Tabs) SetTabError(id string, hasError bool) bool {
 	for i := range t.Tabs {
 		if t.Tabs[i].ID == id {
@@ -249,6 +252,7 @@ func (t *Tabs) SetTabError(id string, hasError bool) bool {
 	return false
 }
 
+// SetNonClosable toggles whether tab id can be closed and invalidates layout if changed.
 func (t *Tabs) SetNonClosable(id string, nonClosable bool) bool {
 	for i := range t.Tabs {
 		if t.Tabs[i].ID == id {

@@ -8,6 +8,7 @@ const IconSize float32 = 20
 // IconGap is the logical spacing placed between an icon slot and its label.
 const IconGap float32 = 8
 
+// IconWidth returns [IconSize]+[IconGap] when icon is non-nil, or 0 otherwise.
 func IconWidth(icon *ImageResource) float32 {
 	if icon != nil {
 		return IconSize + IconGap
@@ -15,6 +16,7 @@ func IconWidth(icon *ImageResource) float32 {
 	return 0
 }
 
+// PaintIcon draws icon aspect-fitted and centered inside slot with opacity.
 func PaintIcon(canvas *Canvas, icon *ImageResource, slot Rect, opacity float32) {
 	if icon == nil || slot.Empty() || opacity <= 0 {
 		return
@@ -45,6 +47,7 @@ func PaintIconLabel(canvas *Canvas, icon *ImageResource, label string, bounds Re
 	canvas.PopClip()
 }
 
+// PaintChevron draws a right-pointing or downward-pointing chevron inside bounds.
 func PaintChevron(canvas *Canvas, bounds Rect, down bool, tint Color) {
 	if bounds.Empty() {
 		return

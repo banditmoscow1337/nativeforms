@@ -12,6 +12,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/platform"
 )
 
+// SetClipboardText writes validated UTF-8 text to the Windows clipboard as CF_UNICODETEXT.
 func (w *Window) SetClipboardText(value string) error {
 	if w == nil {
 		return fmt.Errorf("windows: window is not running")
@@ -57,6 +58,7 @@ func (w *Window) SetClipboardText(value string) error {
 	return nil
 }
 
+// ClipboardText reads UTF-8 text from the Windows clipboard (CF_UNICODETEXT).
 func (w *Window) ClipboardText() (string, error) {
 	if w == nil {
 		return "", fmt.Errorf("windows: window is not running")

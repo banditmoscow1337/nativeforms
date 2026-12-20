@@ -157,6 +157,10 @@ func (d *Document) freeCreatedPiece(n *piece, entry *historyEntry) {
 	d.freePieces = append(d.freePieces, n)
 }
 
+// editablePiece enforces persistent copy-on-write per transaction: nodes
+// created in d.curTx are mutated in place, while nodes from earlier
+// transactions are cloned and recorded in entry.retired so undo/redo snapshots
+// remain immutable until reclaimed.
 func (d *Document) editablePiece(n *piece, entry *historyEntry) *piece {
 	if n.tx == d.curTx {
 		return n

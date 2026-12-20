@@ -7,6 +7,8 @@ import (
 	"unicode"
 )
 
+// NormalSpec returns spec with defaults and bounds applied for Size, Scale,
+// Weight, and normalized Family.
 func NormalSpec(spec Spec) Spec {
 	if spec.Size <= 0 || math.IsNaN(float64(spec.Size)) {
 		spec.Size = 14

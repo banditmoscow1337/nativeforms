@@ -16,10 +16,14 @@ func (ctx *Context) Layout(text string, request Spec) TextLayout {
 	return line
 }
 
+// LayoutShared returns a cached [TextLayout] without computing caret offsets;
+// callers must not mutate the returned slices.
 func (ctx *Context) LayoutShared(text string, request Spec) TextLayout {
 	return ctx.layoutInternal(text, request, false)
 }
 
+// LayoutSharedCarets returns a cached [TextLayout] with per-rune caret offsets
+// populated; callers must not mutate the returned slices.
 func (ctx *Context) LayoutSharedCarets(text string, request Spec) TextLayout {
 	return ctx.layoutInternal(text, request, true)
 }
@@ -37,7 +41,7 @@ func (ctx *Context) layoutInternal(text string, request Spec, needCarets bool) T
 	}
 	ctx.mu.Lock()
 	defer ctx.mu.Unlock()
-	key := layoutKey{spec: spec, text: text}
+	key := layoutKey{spec: layoutCacheSpec(spec), text: text}
 	if entry := ctx.layouts[key]; entry != nil {
 		ctx.layoutHits++
 		ctx.touchLayout(entry)
@@ -226,11 +230,15 @@ func (ctx *Context) layoutInternal(text string, request Spec, needCarets bool) T
 	return line
 }
 
+// CaretX returns the logical X offset of rune index at in text, clamped to
+// [0, len(runes)].
 func (ctx *Context) CaretX(text string, spec Spec, at int) float32 {
 	line := ctx.LayoutSharedCarets(text, spec)
 	return line.Carets[min(max(0, at), len(line.Carets)-1)]
 }
 
+// Measure returns the maximum line width and total height of possibly
+// multi-line text for spec.
 func (ctx *Context) Measure(text string, spec Spec) (width, height float32) {
 	spec = NormalSpec(spec)
 	if ctx == nil {
@@ -246,7 +254,7 @@ func (ctx *Context) Measure(text string, spec Spec) (width, height float32) {
 		if text == "" {
 			return 0, lineH
 		}
-		key := layoutKey{spec: spec, text: text}
+		key := layoutKey{spec: layoutCacheSpec(spec), text: text}
 		if entry := ctx.layouts[key]; entry != nil {
 			ctx.layoutHits++
 			ctx.touchLayout(entry)
@@ -265,7 +273,7 @@ func (ctx *Context) Measure(text string, spec Spec) (width, height float32) {
 		}
 		var adv float32
 		if s != "" {
-			key := layoutKey{spec: spec, text: s}
+			key := layoutKey{spec: layoutCacheSpec(spec), text: s}
 			if entry := ctx.layouts[key]; entry != nil {
 				ctx.layoutHits++
 				ctx.touchLayout(entry)
@@ -284,6 +292,8 @@ func (ctx *Context) Measure(text string, spec Spec) (width, height float32) {
 	return maxWidth, height
 }
 
+// Ellipsize truncates text on grapheme boundaries to fit within width, using
+// "…" when available in the active face or "..." as fallback.
 func (ctx *Context) Ellipsize(text string, width float32, spec Spec) string {
 	ellipsis := "…"
 	if glyphs := ctx.LayoutShared(ellipsis, spec).Glyphs; len(glyphs) == 0 || glyphs[0].Face < 0 {

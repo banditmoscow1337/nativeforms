@@ -3,30 +3,21 @@
 package main
 
 import (
-	"fmt"
 	"runtime"
-	"time"
 
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
+	"github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/font"
 	"github.com/banditmoscow1337/nativeforms/platform"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
-
-	"github.com/banditmoscow1337/nativeforms/font"
-
-	"github.com/banditmoscow1337/nativeforms/core"
 )
 
 func newSectionHeaderKey(key string) *ui.Label {
-	lbl := ui.NewLabelKey(key)
-	lbl.Font = font.Spec{Size: 15, Weight: 700}
-	lbl.Wrap = true
-	return lbl
+	return demokit.NewSectionHeaderKey(key)
 }
 
 func newFlexButtonKey(key string, onClick func()) *ui.Button {
-	btn := ui.NewButton(key, onClick)
-	btn.SetTextKey(key)
-	btn.UIState().SetFlex(1)
-	return btn
+	return demokit.NewFlexButtonKey(key, false, onClick)
 }
 
 func (d *demoApp) buildMenuBar() *ui.MenuBar {
@@ -296,147 +287,30 @@ func (d *demoApp) buildUI() {
 
 	root.Add(d.menuBar, header, d.tabs, footer)
 	d.manager.SetRoot(root)
+
+	d.shell.Header = d.header
+	d.shell.Footer = d.footer
+	d.shell.Tabs = d.tabs
+	d.shell.LangSelect = d.langSelect
+	d.shell.ComboScale = d.comboBox
+	d.shell.CodeEditor = d.codeEditor
+	d.shell.ProgressBar = d.progressBar
+	d.shell.OverlayBadge = d.overlayBadge
+	d.shell.FramelessControls = d.framelessControls
+	d.shell.RoundedControls = d.roundedControls
+	d.shell.AutoSizeControls = d.autoSizeControls
+
 	d.updateEditorInfo()
 }
 
-func (d *demoApp) setLanguage(locale string) {
-	if locale != "en" && locale != "ru" {
-		locale = "en"
-	}
-	if d.manager.Locale() == locale {
-		return
-	}
-	d.manager.SetLocale(locale)
-	if d.subMgr != nil {
-		d.subMgr.RefreshLocale()
-	}
-	if d.langSelect != nil && d.langSelect.SelectedID != locale {
-		d.langSelect.SetSelected(locale)
-	}
-	d.mu.Lock()
-	d.card1Cache, d.card2Cache, d.card3Cache = throttledText{}, throttledText{}, throttledText{}
-	d.mu.Unlock()
-	d.updateEditorInfo()
-	if d.trayActive && d.app != nil {
-		d.setTrayEnabled(true)
-	}
-	d.logf("Locale switched to %q (LanguageManager)", locale)
-}
-
-func (d *demoApp) toggleLanguage() {
-	if d.manager.Locale() == "ru" {
-		d.setLanguage("en")
-	} else {
-		d.setLanguage("ru")
-	}
-}
-
-func (d *demoApp) setDisplayScale(scale float32) {
-	if !(scale > 0 && scale <= 8) {
-		scale = 1
-	}
-	d.manager.SetDisplayScale(scale)
-	if d.comboBox != nil {
-		id := fmt.Sprintf("%.3f", scale)
-		if d.comboBox.SelectedID != id {
-			d.comboBox.SetSelected(id)
-		}
-	}
-	d.logf("DisplayScale: %.3fx", scale)
-}
-
-func (d *demoApp) setFramelessControls(frameless bool) {
-	for _, comp := range d.framelessControls {
-		if comp != nil {
-			comp.UIState().SetFrameless(frameless)
-		}
-	}
-	d.logf("State.SetFrameless: %v", frameless)
-}
-
-func (d *demoApp) setControlsCornerRadius(radius float32) {
-	d.darkTheme.CornerRadius = radius
-	d.lightTheme.CornerRadius = radius
-	for _, comp := range d.roundedControls {
-		if comp != nil {
-			comp.UIState().SetCornerRadius(radius)
-		}
-	}
-	if d.isLight {
-		d.manager.SetTheme(d.lightTheme)
-	} else {
-		d.manager.SetTheme(d.darkTheme)
-	}
-	d.logf("SetCornerRadius: %.0f px", radius)
-}
-
-func (d *demoApp) setControlsAutoSize(enabled bool) {
-	for _, comp := range d.autoSizeControls {
-		if comp != nil {
-			comp.UIState().SetAutoSize(enabled)
-			if enabled {
-				comp.UIState().SizeToText()
-			}
-		}
-	}
-	d.logf("SetAutoSize / SizeToText: %v", enabled)
-}
-
-func (d *demoApp) applyPickedAccentColor(c core.Color) {
-	hover := core.Color{
-		R: min(1, c.R+0.12),
-		G: min(1, c.G+0.12),
-		B: min(1, c.B+0.12),
-		A: c.A,
-	}
-	d.darkTheme.Accent = c
-	d.darkTheme.AccentHover = hover
-	d.lightTheme.Accent = c
-	d.lightTheme.AccentHover = hover
-	if d.progressBar != nil {
-		d.progressBar.Fill = c
-	}
-	if d.overlayBadge != nil {
-		d.overlayBadge.Background = c.WithAlpha(0.85)
-	}
-	if d.isLight {
-		d.manager.SetTheme(d.lightTheme)
-	} else {
-		d.manager.SetTheme(d.darkTheme)
-	}
-	if !d.stressRunning.Load() {
-		d.logf("ColorPicker accent color: %s", c.HexAlpha())
-	}
-}
-
-func (d *demoApp) openDynamicTab() {
-	id := fmt.Sprintf("dyn-%d", time.Now().UnixNano()%100000)
-	content := ui.NewStack(core.Vertical, 8)
-	content.Padding = core.All(16)
-	var nonClosable bool
-	infoLbl := ui.NewLabel("")
-	infoLbl.SetOnLocaleChange(func(lm *core.LanguageManager) {
-		infoLbl.SetText(lm.Trf("tab.dyn_info", id))
-	})
-	btnDirty := ui.NewButton("", func() {
-		d.tabs.SetDirty(id, true)
-	})
-	btnDirty.SetTextKey("tab.dyn_dirty")
-	btnLock := ui.NewButton("", func() {
-		nonClosable = !nonClosable
-		d.tabs.SetNonClosable(id, nonClosable)
-		d.logf("Tabs.SetNonClosable(%s, %v)", id, nonClosable)
-	})
-	btnLock.SetTextKey("tab.dyn_lock")
-	content.Add(infoLbl, btnDirty, btnLock)
-	d.tabs.Open(ui.Tab{
-		ID:      id,
-		Title:   d.trf("tab.dyn_title", id),
-		Icon:    d.icons[2],
-		Content: content,
-		Dirty:   true,
-	})
-}
+func (d *demoApp) setLanguage(locale string)           { d.shell.SetLanguage(locale) }
+func (d *demoApp) toggleLanguage()                     { d.shell.ToggleLanguage() }
+func (d *demoApp) setDisplayScale(scale float32)       { d.shell.SetDisplayScale(scale) }
+func (d *demoApp) setFramelessControls(frameless bool) { d.shell.SetFramelessControls(frameless) }
+func (d *demoApp) setControlsCornerRadius(r float32)   { d.shell.SetCornerRadius(r) }
+func (d *demoApp) setControlsAutoSize(enabled bool)    { d.shell.SetAutoSize(enabled) }
+func (d *demoApp) applyPickedAccentColor(c core.Color) { d.shell.ApplyPickedAccentColor(c) }
+func (d *demoApp) openDynamicTab()                     { d.shell.OpenDynamicTab() }
 
 func (d *demoApp) registerShortcuts() {
 	d.manager.AddShortcut(core.Shortcut{
@@ -478,15 +352,4 @@ func (d *demoApp) registerShortcuts() {
 	})
 }
 
-func (d *demoApp) toggleTheme() {
-	d.isLight = !d.isLight
-	if d.isLight {
-		d.codeEditor.Palette = lightSyntaxPalette()
-		d.manager.SetTheme(d.lightTheme)
-		d.logf("Theme switched to Light Theme")
-	} else {
-		d.codeEditor.Palette = darkSyntaxPalette()
-		d.manager.SetTheme(d.darkTheme)
-		d.logf("Theme switched to Dark Theme")
-	}
-}
+func (d *demoApp) toggleTheme() { d.shell.ToggleTheme() }

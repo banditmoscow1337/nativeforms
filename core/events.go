@@ -3,6 +3,7 @@ package core
 // EventType identifies the kind of input, focus, or IME event.
 type EventType uint8
 
+// Supported [EventType] values for keyboard, pointer, focus, and IME events.
 const (
 	KeyDown EventType = iota
 	KeyUp
@@ -22,6 +23,7 @@ const (
 // Key represents a platform-independent logical keyboard key.
 type Key uint16
 
+// Logical [Key] codes delivered in [Event.Key].
 const (
 	KeyUnknown Key = iota
 	KeySpace
@@ -105,6 +107,7 @@ const (
 // MouseButton identifies a pointer button for press and release events.
 type MouseButton uint8
 
+// Standard [MouseButton] constants delivered in [Event.Button].
 const (
 	MouseLeft MouseButton = iota
 	MouseRight
@@ -115,6 +118,7 @@ const (
 // The zero value is PointerMouse to preserve desktop backward compatibility.
 type PointerKind uint8
 
+// Supported [PointerKind] values identifying the input device class.
 const (
 	PointerMouse PointerKind = iota
 	PointerTouch
@@ -140,12 +144,14 @@ type Event struct {
 	CompositionSelection                 bool
 }
 
+// IsPointer reports whether event is a pointer, scroll, cancel, or long-press event.
 func (event Event) IsPointer() bool {
 	return event.Type == PointerMove || event.Type == PointerDown ||
 		event.Type == PointerUp || event.Type == PointerScroll ||
 		event.Type == PointerCancel || event.Type == LongPress
 }
 
+// Keyboard modifier bitmask flags combined in [Event.Mods].
 const (
 	ModShift   = 1
 	ModControl = 2

@@ -29,6 +29,9 @@ func defaultRowHeight(h float32) float32 {
 	return 32
 }
 
+// invalidateVirtualModel avoids a full layout pass when a flex virtual list
+// already has non-empty bounds, because its viewport size does not depend on
+// row count.
 func invalidateVirtualModel(state *core.State) {
 	if state.Flex() > 0 && !state.Bounds().Empty() {
 		state.InvalidatePaint()
@@ -128,14 +131,17 @@ func (v *VirtualList) applyTouchScroll(_, dy float32) (bool, bool) {
 	return false, false
 }
 
+// InterceptTouch intercepts vertical touch drag gestures for scrolling; implements [core.TouchInterceptor].
 func (v *VirtualList) InterceptTouch(event core.Event) bool {
 	return v.touch.InterceptTouch(v, v.Manager(), event, false, v.maxOffset() > 0.5, v.applyTouchScroll)
 }
 
+// Measure computes the list size from its model row count under c; implements [core.Component].
 func (v *VirtualList) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&v.State, core.Vec2{X: 160, Y: core.MinFloat32(400, float32(v.count())*v.rowHeight())}, c)
 }
 
+// Arrange updates the list bounds and clamps [VirtualList.Offset]; implements [core.Component].
 func (v *VirtualList) Arrange(r core.Rect) {
 	v.SetBounds(r)
 	maxY := v.maxOffset()
@@ -147,6 +153,7 @@ func (v *VirtualList) Arrange(r core.Rect) {
 	}
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (v *VirtualList) StepSmoothScroll(dt float64) bool {
 	animating := false
 	if v.smoothScrolling {
@@ -184,6 +191,7 @@ func (v *VirtualList) ModelChanged() {
 	invalidateVirtualModel(&v.State)
 }
 
+// Paint draws visible list rows, selection highlight, icons, badges, and touch scrollbars; implements [core.Component].
 func (v *VirtualList) Paint(c *core.Canvas) {
 	radius := v.EffectiveCornerRadius(c.Theme())
 	c.RoundedRect(v.Bounds(), radius, c.Theme().Panel)
@@ -236,10 +244,12 @@ func (v *VirtualList) indexAt(y float32) int {
 	return i
 }
 
+// SetSelected updates [VirtualList.SelectedID], invalidates paint, and invokes [VirtualList.OnSelect] if changed.
 func (v *VirtualList) SetSelected(id string) {
 	setVirtualSelectedID(&v.State, &v.SelectedID, id, v.OnSelect)
 }
 
+// ScrollTo scrolls the list minimally to bring row index into view.
 func (v *VirtualList) ScrollTo(index int) {
 	if index < 0 || index >= v.count() {
 		return
@@ -267,6 +277,7 @@ func (v *VirtualList) move(step int) bool {
 	return true
 }
 
+// Handle processes pointer clicks, wheel/touch scrolling, and Up/Down selection; implements [core.Component].
 func (v *VirtualList) Handle(e core.Event) bool {
 	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, false, v.maxOffset() > 0.5, v.applyTouchScroll); consumed || suppressTap {
 		return true

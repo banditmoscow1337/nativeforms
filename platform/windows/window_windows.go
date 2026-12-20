@@ -18,6 +18,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/software"
 )
 
+// Options configures a Win32 [Window] created by [New].
 type Options struct {
 	Title              string
 	Width, Height      int
@@ -30,6 +31,8 @@ type Options struct {
 	Graphics           render.Kind
 }
 
+// Window hosts a [github.com/banditmoscow1337/nativeforms/core.Manager] inside
+// a native Win32 HWND.
 type Window struct {
 	manager         *ui.Manager
 	app             *App
@@ -78,6 +81,8 @@ type Window struct {
 	candForm     candidateForm
 }
 
+// New creates a Win32 [Window] bound to manager without opening the native HWND
+// until added to an [App] or started with [Window.Run].
 func New(manager *ui.Manager, options Options) *Window {
 	w := &Window{manager: manager, options: options}
 	w.frameless.Store(options.Frameless)
@@ -108,6 +113,7 @@ var className []uint16
 var windowCallback uintptr
 var wndClass windowClass
 
+// Run starts a single-window [App] loop for w and returns when the window closes.
 func (w *Window) Run() error {
 	app := NewApp()
 	app.autoQuit = true
@@ -291,6 +297,8 @@ func (w *Window) invalidate() {
 	}
 }
 
+// Close programmatically destroys w's native HWND, bypassing OnCloseRequest.
+// It is safe to call from any goroutine.
 func (w *Window) Close() {
 	if w != nil {
 		if h := w.hwnd.Load(); h != 0 {
@@ -306,8 +314,11 @@ func (w *Window) closeAction() platform.CloseAction {
 	return platform.CloseWindow
 }
 
-// Show and Hide may be called from any goroutine while the App is running.
+// Show reveals and focuses w. It may be called from any goroutine while [App.Run] is active.
 func (w *Window) Show() { w.setVisible(true) }
+
+// Hide hides w without destroying it and cancels active pointer capture.
+// It may be called from any goroutine while [App.Run] is active.
 func (w *Window) Hide() { w.setVisible(false) }
 func (w *Window) setVisible(visible bool) {
 	if w == nil {

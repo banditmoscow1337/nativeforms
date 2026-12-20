@@ -44,14 +44,17 @@ func NewMenuBar(menus ...MenuBarItem) *MenuBar {
 	return bar
 }
 
+// ActiveIndex returns the zero-based index of the currently open menu, or -1 if none is open.
 func (bar *MenuBar) ActiveIndex() int { return bar.activeIndex }
 
+// SetMenus closes any open menu, replaces the top-level menu items, and invalidates layout.
 func (bar *MenuBar) SetMenus(menus []MenuBarItem) {
 	bar.CloseMenu()
 	bar.Menus = append(bar.Menus[:0], menus...)
 	bar.InvalidateLayout()
 }
 
+// AddMenu appends a top-level menu item and invalidates layout.
 func (bar *MenuBar) AddMenu(menu MenuBarItem) {
 	bar.Menus = append(bar.Menus, menu)
 	bar.InvalidateLayout()
@@ -69,6 +72,7 @@ func (bar *MenuBar) itemWidth(item MenuBarItem) float32 {
 	return core.MaxFloat32(56, w)
 }
 
+// Measure computes the menu bar size from its top-level items under c; implements [core.Component].
 func (bar *MenuBar) Measure(c core.Constraints) core.Vec2 {
 	h := bar.barHeight()
 	if bar.MinimumSize().Y < h {
@@ -114,6 +118,7 @@ func (bar *MenuBar) itemRect(index int) core.Rect {
 	return core.Rect{}
 }
 
+// CloseMenu closes any active pull-down popup and resets the active index.
 func (bar *MenuBar) CloseMenu() {
 	if bar.popupID != 0 && bar.Manager() != nil {
 		id := bar.popupID
@@ -142,6 +147,7 @@ func (bar *MenuBar) isPopupAlive() bool {
 	return false
 }
 
+// OpenMenuAt opens the pull-down menu (or runs its direct action) at index, returning true if handled.
 func (bar *MenuBar) OpenMenuAt(index int) bool {
 	if index < 0 || index >= len(bar.Menus) || bar.Menus[index].Disabled || bar.Manager() == nil {
 		return false
@@ -183,6 +189,7 @@ func (bar *MenuBar) OpenMenuAt(index int) bool {
 	return true
 }
 
+// Paint draws the menu bar surface and top-level menu headers; implements [core.Component].
 func (bar *MenuBar) Paint(c *core.Canvas) {
 	if bar.Bounds().Empty() {
 		return
@@ -217,6 +224,7 @@ func (bar *MenuBar) Paint(c *core.Canvas) {
 	}
 }
 
+// Handle processes pointer clicks, hover-switching, and keyboard menu navigation; implements [core.Component].
 func (bar *MenuBar) Handle(e core.Event) bool {
 	if !bar.Enabled() {
 		return false

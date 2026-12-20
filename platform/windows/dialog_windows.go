@@ -301,8 +301,12 @@ func (w *Window) OpenFolder() (string, error) {
 	return syscall.UTF16ToString(path), nil
 }
 
+// OpenFile displays a native Windows open-file dialog and returns the selected
+// path, or an empty string if canceled.
 func (w *Window) OpenFile() (string, error) { return w.fileDialog(false, "") }
 
+// SaveFile displays a native Windows save-file dialog prefilled with defaultName
+// and returns the selected path, or an empty string if canceled.
 func (w *Window) SaveFile(defaultName string) (string, error) {
 	return w.fileDialog(true, defaultName)
 }

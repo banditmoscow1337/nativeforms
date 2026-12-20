@@ -27,6 +27,7 @@ type xProperty struct {
 	data   []byte
 }
 
+// SetClipboardText claims ownership of the X11 CLIPBOARD selection with validated UTF-8 text.
 func (w *X11Window) SetClipboardText(value string) error {
 	if w == nil || w.conn == nil || w.clipboard == 0 {
 		return fmt.Errorf("x11: clipboard needs a running window")
@@ -46,6 +47,7 @@ func (w *X11Window) SetClipboardText(value string) error {
 	return nil
 }
 
+// ClipboardText reads UTF-8 text from the X11 CLIPBOARD selection (supporting INCR transfers).
 func (w *X11Window) ClipboardText() (string, error) {
 	if w == nil || w.conn == nil || w.clipboard == 0 {
 		return "", fmt.Errorf("x11: clipboard needs a running window")

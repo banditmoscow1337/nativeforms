@@ -117,6 +117,7 @@ func (e *CodeEditor) lineAtCaret() (line, start, end int) {
 	return line, start, end
 }
 
+// CaretRect returns the current caret rectangle in window coordinates; implements [core.TextInputClient].
 func (e *CodeEditor) CaretRect() core.Rect {
 	e.syncDocument()
 	spec := e.EffectiveFontSpec(e.fontSpec())
@@ -168,6 +169,7 @@ func (e *CodeEditor) CaretRect() core.Rect {
 	return res
 }
 
+// TextInputSnapshot returns the surrounding text and selection window for IME input; implements [core.TextInputClient].
 func (e *CodeEditor) TextInputSnapshot(maxBytes int) (core.TextInputState, bool) {
 	e.syncDocument()
 	if e.ReadOnly {
@@ -205,6 +207,11 @@ func (e *CodeEditor) TextInputSnapshot(maxBytes int) (core.TextInputState, bool)
 	return state, true
 }
 
+// TextInputComposing reports whether an IME composition is active; implements [core.TextInputClient].
 func (e *CodeEditor) TextInputComposing() bool { return e.composing }
-func (e *CodeEditor) ResetCaretBlink()         { e.caretVisible = true; e.InvalidatePaint() }
-func (e *CodeEditor) BlinkCaret()              { e.caretVisible = !e.caretVisible; e.InvalidatePaint() }
+
+// ResetCaretBlink makes the caret visible immediately and invalidates paint; implements [core.TextInputClient].
+func (e *CodeEditor) ResetCaretBlink() { e.caretVisible = true; e.InvalidatePaint() }
+
+// BlinkCaret toggles caret visibility and invalidates paint; implements [core.TextInputClient].
+func (e *CodeEditor) BlinkCaret() { e.caretVisible = !e.caretVisible; e.InvalidatePaint() }

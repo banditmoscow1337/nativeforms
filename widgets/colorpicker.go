@@ -145,6 +145,7 @@ func NewCompactColorPicker(text string, initial core.Color, onChange func(core.C
 	return cp
 }
 
+// SetText updates the color picker label and invalidates layout.
 func (cp *ColorPicker) SetText(text string) {
 	if cp.Text == text {
 		return
@@ -153,6 +154,7 @@ func (cp *ColorPicker) SetText(text string) {
 	cp.InvalidateLayout()
 }
 
+// SetCompact toggles compact swatch-button mode and invalidates layout.
 func (cp *ColorPicker) SetCompact(compact bool) {
 	if cp.Compact == compact {
 		return
@@ -161,6 +163,7 @@ func (cp *ColorPicker) SetCompact(compact bool) {
 	cp.InvalidateLayout()
 }
 
+// SetShowAlpha shows or hides the alpha channel bar and invalidates layout.
 func (cp *ColorPicker) SetShowAlpha(show bool) {
 	if cp.ShowAlpha == show {
 		return
@@ -210,10 +213,12 @@ func (cp *ColorPicker) setValueInternal(c core.Color, syncHSV, notify bool) {
 	}
 }
 
+// SetHSV sets the color from hue [0, 360), saturation [0, 1], and value [0, 1], preserving alpha.
 func (cp *ColorPicker) SetHSV(h, s, v float32) {
 	cp.SetHSVA(h, s, v, cp.Value.A)
 }
 
+// SetHSVA sets the color from HSVA components and invokes [ColorPicker.OnChange] if changed.
 func (cp *ColorPicker) SetHSVA(h, s, v, a float32) {
 	if math.IsNaN(float64(h)) || math.IsInf(float64(h), 0) {
 		h = 0
@@ -229,14 +234,17 @@ func (cp *ColorPicker) SetHSVA(h, s, v, a float32) {
 	cp.setValueInternal(core.HSVA(h, s, v, a), false, true)
 }
 
+// HSV returns the current hue, saturation, and value components.
 func (cp *ColorPicker) HSV() (h, s, v float32) {
 	return cp.hue, cp.sat, cp.val
 }
 
+// HSVA returns the current hue, saturation, value, and alpha components.
 func (cp *ColorPicker) HSVA() (h, s, v, a float32) {
 	return cp.hue, cp.sat, cp.val, cp.Value.A
 }
 
+// Hex returns the formatted hex string for [ColorPicker.Value], including alpha when [ColorPicker.ShowAlpha] is true and alpha < 255.
 func (cp *ColorPicker) Hex() string {
 	r, g, b, a := cp.Value.RGBA8()
 	rgba := [4]uint8{r, g, b, a}
@@ -254,6 +262,7 @@ func (cp *ColorPicker) Hex() string {
 	return cp.cachedHex
 }
 
+// SetHex parses hex and updates [ColorPicker.Value], returning false if parsing fails.
 func (cp *ColorPicker) SetHex(hex string) bool {
 	parsed, ok := core.ParseHexColor(hex)
 	if !ok {

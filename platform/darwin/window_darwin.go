@@ -16,18 +16,27 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
+// Options configures a macOS AppKit [Window] created by [New].
 type Options struct {
-	Title              string
-	Width, Height      int
-	Scale              float32
-	Frameless          bool
-	HideWindowControls bool
-	OnReady            func(*Window)
-	OnFilesDropped     func([]string)
-	OnCloseRequest     func(*Window) platform.CloseAction
-	Graphics           render.Kind
+	Title               string
+	Width, Height       int
+	X, Y                int
+	HasPosition         bool
+	MinWidth, MinHeight int
+	Scale               float32
+	Frameless           bool
+	HideWindowControls  bool
+	Floating            bool
+	PopoverWindow       bool
+	OnReady             func(*Window)
+	OnFilesDropped      func([]string)
+	OnCloseRequest      func(*Window) platform.CloseAction
+	OnFocusChanged      func(focused bool)
+	Graphics            render.Kind
 }
 
+// Window hosts a [github.com/banditmoscow1337/nativeforms/core.Manager] inside
+// a native macOS NSWindow backed by Metal or AppKit software rendering.
 type Window struct {
 	manager                           *ui.Manager
 	owner                             *App
@@ -60,6 +69,8 @@ type Window struct {
 
 var _ platform.FileDialogs = (*Window)(nil)
 
+// New creates a macOS [Window] bound to manager without creating the NSWindow
+// until [Window.Open] or [App.Run] is called.
 func New(manager *ui.Manager, options Options) *Window {
 	w := &Window{manager: manager, options: options}
 	w.frameless.Store(options.Frameless)
@@ -67,123 +78,7 @@ func New(manager *ui.Manager, options Options) *Window {
 	return w
 }
 
-func (w *Window) styleMask() uint64 {
-	if w.frameless.Load() {
-		return uint64(8) // NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable
-	}
-	return uint64(1 | 2 | 4 | 8)
-}
-
-func (w *Window) applyWindowControls() {
-	if w.window == 0 {
-		return
-	}
-	hidden := w.hideControls.Load() || w.frameless.Load()
-	for btnIndex := uint64(0); btnIndex <= 2; btnIndex++ {
-		btn := w.window.Send(selector("standardWindowButton:"), btnIndex)
-		if btn != 0 {
-			btn.Send(selector("setHidden:"), hidden)
-		}
-	}
-}
-
-func (w *Window) runOnMain(fn func()) {
-	if w.owner != nil && w.owner.running.Load() && onMainThread() == 0 {
-		w.owner.Post(fn)
-		return
-	}
-	fn()
-}
-
-func (w *Window) SetFrameless(frameless bool) {
-	if w == nil {
-		return
-	}
-	w.frameless.Store(frameless)
-	w.runOnMain(func() {
-		if w.window == 0 || w.closing.Load() {
-			return
-		}
-		w.geomValid = false
-		w.window.Send(selector("setStyleMask:"), w.styleMask())
-		w.applyWindowControls()
-		if w.view != 0 {
-			w.window.Send(selector("makeFirstResponder:"), w.view)
-		}
-		w.manager.InvalidateLayout()
-	})
-}
-
-func (w *Window) Frameless() bool {
-	if w == nil {
-		return false
-	}
-	return w.frameless.Load()
-}
-
-func (w *Window) SetWindowControls(visible bool) {
-	if w == nil {
-		return
-	}
-	w.hideControls.Store(!visible)
-	w.runOnMain(func() {
-		if w.window == 0 || w.closing.Load() {
-			return
-		}
-		w.applyWindowControls()
-		w.manager.InvalidatePaint()
-	})
-}
-
-func (w *Window) WindowControlsVisible() bool {
-	if w == nil {
-		return false
-	}
-	return !w.hideControls.Load() && !w.frameless.Load()
-}
-
-func (w *Window) Minimize() {
-	if w == nil || w.owner == nil {
-		return
-	}
-	w.owner.Post(func() {
-		if w.window != 0 && !w.closing.Load() {
-			w.geomValid = false
-			w.window.Send(selector("miniaturize:"), objc.ID(0))
-		}
-	})
-}
-
-func (w *Window) Maximize() {
-	if w == nil || w.owner == nil {
-		return
-	}
-	w.owner.Post(func() {
-		if w.window != 0 && !w.closing.Load() {
-			w.geomValid = false
-			w.window.Send(selector("zoom:"), objc.ID(0))
-		}
-	})
-}
-
-// SetSize changes the logical client size. Call it on the AppKit UI goroutine
-// after Run starts (for example from OnReady or Manager.Post).
-func (w *Window) SetSize(width, height int) error {
-	if w == nil || w.manager == nil {
-		return fmt.Errorf("darwin: nil window or manager")
-	}
-	if err := platform.ValidateSize(width, height, w.manager.DisplayScale()); err != nil {
-		return err
-	}
-	w.geomValid = false
-	if w.window != 0 {
-		w.window.Send(selector("setContentSize:"), size{W: float64(width), H: float64(height)})
-		w.manager.InvalidateLayout()
-	}
-	w.options.Width, w.options.Height = width, height
-	return nil
-}
-
+// Capabilities reports the desktop features supported by the macOS backend.
 func Capabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
@@ -192,8 +87,11 @@ func Capabilities() platform.Capabilities {
 	}
 }
 
+// Capabilities reports the desktop features supported by w.
 func (w *Window) Capabilities() platform.Capabilities { return Capabilities() }
 
+// Open creates and shows w's native NSWindow and renderer on the running AppKit
+// main thread.
 func (w *Window) Open() error {
 	if w == nil || w.manager == nil {
 		return fmt.Errorf("darwin: nil window or manager")
@@ -257,7 +155,23 @@ func (w *Window) Open() error {
 	w.window.Send(selector("setContentView:"), w.view)
 	w.window.Send(selector("setDelegate:"), w.view)
 	w.applyWindowControls()
-	w.window.Send(selector("center"))
+	if w.options.MinWidth > 0 || w.options.MinHeight > 0 {
+		minW := max(0, w.options.MinWidth)
+		minH := max(0, w.options.MinHeight)
+		w.window.Send(selector("setContentMinSize:"), size{W: float64(minW), H: float64(minH)})
+	}
+	if w.options.Floating || w.options.PopoverWindow {
+		w.window.Send(selector("setLevel:"), nsFloatingWindowLevel)
+	}
+	if w.options.PopoverWindow {
+		w.window.Send(selector("setCollectionBehavior:"), nsWindowCollectionBehaviorCanJoinAllSpaces|nsWindowCollectionBehaviorTransient|nsWindowCollectionBehaviorIgnoresCycle)
+	}
+	if w.options.HasPosition || w.options.X != 0 || w.options.Y != 0 {
+		pt := topLeftToAppKitPoint(w.options.X, w.options.Y, primaryScreenHeight())
+		w.window.Send(selector("setFrameTopLeftPoint:"), pt)
+	} else {
+		w.window.Send(selector("center"))
+	}
 	w.window.Send(selector("makeFirstResponder:"), w.view)
 	if w.options.OnFilesDropped != nil {
 		types := class("NSMutableArray").Send(selector("array"))
@@ -329,6 +243,8 @@ func (w *Window) destroy() {
 	w.geomValid = false
 }
 
+// Close programmatically schedules destruction of w's NSWindow, bypassing
+// OnCloseRequest. It is safe to call from any goroutine.
 func (w *Window) Close() {
 	if w != nil {
 		w.closing.Store(true)
@@ -338,7 +254,11 @@ func (w *Window) Close() {
 	}
 }
 
+// Show brings w to front and makes it key. It is safe to call from any goroutine.
 func (w *Window) Show() { w.setVisible(true) }
+
+// Hide orders w out without destroying it and cancels active pointer capture.
+// It is safe to call from any goroutine.
 func (w *Window) Hide() { w.setVisible(false) }
 func (w *Window) setVisible(visible bool) {
 	if w == nil || w.owner == nil {

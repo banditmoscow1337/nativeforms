@@ -7,11 +7,16 @@ import (
 	"unicode/utf8"
 )
 
+// Sentinel errors returned by [Document] operations.
 var (
+	// ErrInvalidUTF8 indicates input text is not valid UTF-8.
 	ErrInvalidUTF8 = errors.New("editor: text is not valid UTF-8")
-	ErrRange       = errors.New("editor: invalid byte range or UTF-8 boundary")
-	ErrOverlap     = errors.New("editor: edits overlap")
-	ErrPosition    = errors.New("editor: invalid UTF-16 position")
+	// ErrRange indicates a byte range is out of bounds or not on UTF-8 rune boundaries.
+	ErrRange = errors.New("editor: invalid byte range or UTF-8 boundary")
+	// ErrOverlap indicates a batch of edits contains overlapping byte ranges.
+	ErrOverlap = errors.New("editor: edits overlap")
+	// ErrPosition indicates a line or UTF-16 column position is out of bounds.
+	ErrPosition = errors.New("editor: invalid UTF-16 position")
 )
 
 const pieceSize = 4096
@@ -68,6 +73,8 @@ type Document struct {
 	editorRefs atomic.Int32
 }
 
+// NewDocument creates a [Document] initialized with valid UTF-8 text and a
+// default HistoryLimit of 256.
 func NewDocument(text string) (*Document, error) {
 	if !utf8.ValidString(text) {
 		return nil, ErrInvalidUTF8
@@ -163,9 +170,14 @@ func (d *Document) singleEditSlice(edit Edit) []Edit {
 	return d.editRing[pos : pos+1 : pos+1]
 }
 
+// Version returns the monotonically increasing document version, starting at 1.
 func (d *Document) Version() uint64 { return d.version }
-func (d *Document) Len() int        { return pieceBytes(d.root) }
-func (d *Document) LineCount() int  { return pieceLines(d.root) + 1 }
+
+// Len returns the total byte length of the document.
+func (d *Document) Len() int { return pieceBytes(d.root) }
+
+// LineCount returns the number of lines in the document (always at least 1).
+func (d *Document) LineCount() int { return pieceLines(d.root) + 1 }
 
 // CanUndo reports whether there is at least one committed transaction in the undo ring.
 func (d *Document) CanUndo() bool { return d != nil && d.undoCount > 0 }
@@ -183,6 +195,7 @@ func (d *Document) MayContainMultilineTokens() bool {
 	return lex&lexFlagBacktick != 0 || lex&(lexFlagSlash|lexFlagStar) == (lexFlagSlash|lexFlagStar)
 }
 
+// Text returns the full contents of the document as a string.
 func (d *Document) Text() string {
 	return readRange(d.root, 0, d.Len())
 }
@@ -280,6 +293,8 @@ func (d *Document) Apply(edits []Edit) (Change, error) {
 	return Change{BeforeVersion: d.version - 1, Version: d.version, Edits: copyEdits(forward)}, nil
 }
 
+// Undo reverts the most recent committed transaction, increments
+// [Document.Version], and reports whether an entry was undone.
 func (d *Document) Undo() (Change, bool) {
 	entry := d.popNewestUndo()
 	if entry == nil {
@@ -291,6 +306,8 @@ func (d *Document) Undo() (Change, bool) {
 	return d.changeForEdits(entry.backward), true
 }
 
+// Redo reapplies the most recently undone transaction, increments
+// [Document.Version], and reports whether an entry was redone.
 func (d *Document) Redo() (Change, bool) {
 	n := len(d.redoStack)
 	if n == 0 {

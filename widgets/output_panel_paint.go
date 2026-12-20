@@ -95,10 +95,12 @@ func (p *OutputPanel) scrollbarThumbRect() (track, thumb core.Rect) {
 	return track, thumb
 }
 
+// Measure returns the output panel size under c; implements [core.Component].
 func (p *OutputPanel) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&p.State, p.List.Measure(c), c)
 }
 
+// Arrange updates the panel and list bounds and clamps scroll offsets; implements [core.Component].
 func (p *OutputPanel) Arrange(r core.Rect) {
 	p.SetBounds(r)
 	p.List.Arrange(r)
@@ -129,6 +131,7 @@ func (p *OutputPanel) applyTouchScroll(dx, dy float32) (bool, bool) {
 	return false, false
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (p *OutputPanel) StepSmoothScroll(dt float64) bool {
 	animating := false
 	maxY := p.maxScrollY()
@@ -386,6 +389,7 @@ func (p *OutputPanel) ScrollToEnd() {
 	p.InvalidatePaint()
 }
 
+// Clear removes all output lines, clears selection and scroll offsets, and invalidates paint.
 func (p *OutputPanel) Clear() {
 	p.firstID += uint64(len(p.lines))
 	p.lines = nil

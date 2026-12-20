@@ -1,5 +1,6 @@
 package dev.nativeforms.demo
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -16,6 +17,7 @@ import mobile.Session
 class MainActivity : ComponentActivity() {
 
     private var session: Session? = null
+    private var hostController: NativeFormsHostController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,12 +32,18 @@ class MainActivity : ComponentActivity() {
 
         val view = NativeFormsView(this)
         val controller = NativeFormsHostController(this, view)
+        hostController = controller
 
         val goSession = Mobile.newSession(HostAdapter(controller))
         session = goSession
 
         controller.attachBridge(SessionAdapter(goSession))
         setContentView(view)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        hostController?.onNewIntent(intent)
     }
 
     override fun onDestroy() {
@@ -55,6 +63,8 @@ class MainActivity : ComponentActivity() {
         override fun haptic(kind: Int) = host.haptic(kind)
         override fun openFileDialog(requestId: Int, mode: Int, defaultName: String) =
             host.openFileDialog(requestId, mode, defaultName)
+        override fun openExternal(uriOrPath: String, mimeType: String) =
+            host.openExternal(uriOrPath, mimeType)
         override fun shapeText(text: String, size: Float, scale: Float): ByteArray? =
             host.shapeText(text, size, scale)
     }
@@ -83,6 +93,8 @@ class MainActivity : ComponentActivity() {
         override fun onSetSelection(start: Int, end: Int) = session.onSetSelection(start, end)
         override fun onFileDialogResult(requestId: Int, path: String, errMsg: String) =
             session.onFileDialogResult(requestId, path, errMsg)
+        override fun onDeepLink(uri: String) = session.onDeepLink(uri)
+        override fun onLifecycle(state: Int) = session.onLifecycle(state)
         override fun getTextBeforeCursor(maxLen: Int): String = session.getTextBeforeCursor(maxLen)
         override fun getTextAfterCursor(maxLen: Int): String = session.getTextAfterCursor(maxLen)
         override fun getSelectedText(): String = session.getSelectedText()

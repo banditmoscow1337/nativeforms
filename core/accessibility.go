@@ -10,6 +10,7 @@ var nextAccessibleID atomic.Uint64
 // AccessibleRole describes the semantic UI role of an [AccessibilityNode].
 type AccessibleRole string
 
+// Standard semantic [AccessibleRole] values reported in [AccessibilityNode.Role].
 const (
 	RoleGroup       AccessibleRole = "group"
 	RoleText        AccessibleRole = "text"
@@ -41,12 +42,18 @@ type AccessibilityInfo struct {
 	Hidden                      bool
 }
 
+// SetAccessibility replaces the component's custom [AccessibilityInfo] and
+// schedules a repaint.
 func (s *State) SetAccessibility(info AccessibilityInfo) {
 	s.accessibility = info
 	s.InvalidatePaint()
 }
+
+// Accessibility returns the component's custom [AccessibilityInfo].
 func (s *State) Accessibility() AccessibilityInfo { return s.accessibility }
 
+// AccessibilityID returns the component's stable [AccessibleID], allocating
+// one lazily on first access.
 func (s *State) AccessibilityID() AccessibleID {
 	if s.accessibleID == 0 {
 		s.accessibleID = AccessibleID(nextAccessibleID.Add(1))
@@ -57,6 +64,7 @@ func (s *State) AccessibilityID() AccessibleID {
 // AccessibleState reports the interactive state flags of an accessible node.
 type AccessibleState uint32
 
+// Bitmask flags for [AccessibleState].
 const (
 	AccessibleDisabled AccessibleState = 1 << iota
 	AccessibleFocusable
@@ -72,6 +80,7 @@ const (
 // AccessibilityAction identifies a semantic action supported by a node.
 type AccessibilityAction uint16
 
+// Bitmask flags for [AccessibilityAction].
 const (
 	AccessibilityFocus AccessibilityAction = 1 << iota
 	AccessibilityActivate
@@ -107,6 +116,7 @@ type AccessibilityTree struct {
 	Nodes   []AccessibilityNode
 }
 
+// Node looks up the [AccessibilityNode] with id in t.
 func (t AccessibilityTree) Node(id AccessibleID) (AccessibilityNode, bool) {
 	for _, node := range t.Nodes {
 		if node.ID == id {
@@ -116,6 +126,8 @@ func (t AccessibilityTree) Node(id AccessibleID) (AccessibilityNode, bool) {
 	return AccessibilityNode{}, false
 }
 
+// AccessibilitySnapshot captures a flattened [AccessibilityTree] of the
+// currently visible UI hierarchy (restricted to the topmost modal when active).
 func (m *Manager) AccessibilitySnapshot() AccessibilityTree {
 	tree, _ := m.accessibilitySnapshot(false)
 	return tree
@@ -273,6 +285,8 @@ func describeAccessible(c Component) AccessibilityNode {
 	return n
 }
 
+// PerformAccessibilityAction dispatches a single semantic [AccessibilityAction]
+// to the node identified by id, returning true if the action was handled.
 func (m *Manager) PerformAccessibilityAction(id AccessibleID, action AccessibilityAction, value string) bool {
 	if action == 0 || action&(action-1) != 0 || !m.Visible() || !m.Interactive() {
 		return false

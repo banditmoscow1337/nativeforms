@@ -1,5 +1,8 @@
 //go:build !android
 
+// Command demo launches the nativeForms desktop showcase and profiling
+// application, supporting interactive windows, headless software rendering,
+// automated stress runs, and pprof/trace capture.
 package main
 
 import (
@@ -14,14 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banditmoscow1337/nativeforms/editor"
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
+	"github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/font"
 	"github.com/banditmoscow1337/nativeforms/platform"
 	"github.com/banditmoscow1337/nativeforms/platform/desktop"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
-
-	"github.com/banditmoscow1337/nativeforms/font"
-
-	"github.com/banditmoscow1337/nativeforms/core"
 )
 
 type demoFlags struct {
@@ -51,21 +52,21 @@ type demoFlags struct {
 }
 
 type demoApp struct {
-	flags       demoFlags
-	manager     *core.Manager
-	langMgr     *core.LanguageManager
-	app         *desktop.App
-	window      desktop.Window
-	secondWin   desktop.Window
-	subMgr      *core.Manager
-	fonts       *font.Context
-	darkTheme   core.Theme
-	lightTheme  core.Theme
-	isLight     bool
-	icons       []*core.ImageResource
-	bannerImg   *core.ImageResource
-	altBanner   *core.ImageResource
-	usingAltImg bool
+	flags      demoFlags
+	manager    *core.Manager
+	langMgr    *core.LanguageManager
+	app        *desktop.App
+	window     desktop.Window
+	secondWin  desktop.Window
+	subMgr     *core.Manager
+	fonts      *font.Context
+	host       *demokit.Host
+	shell      *demokit.ShellState
+	darkTheme  core.Theme
+	lightTheme core.Theme
+	icons      []*core.ImageResource
+	bannerImg  *core.ImageResource
+	altBanner  *core.ImageResource
 
 	// Main navigation, MenuBar, language selector & status
 	menuBar     *ui.MenuBar
@@ -77,8 +78,7 @@ type demoApp struct {
 	perfBanner  *ui.Label
 
 	// Tab 1: Controls, ColorPicker, SpinBox, SegmentedControl, Toolbar, Accordion, CornerRadius, AutoSize, SplitPane & Forms
-	clickCount        int
-	autoTextStep      int
+	controlsSuite     *demokit.ControlsSuite
 	controlsSplit     *ui.SplitPane
 	topToolbar        *ui.Toolbar
 	statusBadge       *ui.Badge
@@ -106,8 +106,13 @@ type demoApp struct {
 	progressBar       *ui.ProgressBar
 	overflowLabel     *ui.Label
 	overflowBtn       *ui.Button
+	strikeLabel       *ui.Label
+	clampedLabel      *ui.Label
+	swipeCard         *ui.SwipeContainer
+	swipeStatus       *ui.Label
+	doubleTapCount    int
 	imageWidget       *ui.Image
-	canvasWidget      *customCanvasWidget
+	canvasWidget      *demokit.CustomCanvasWidget
 	validField        *ui.TextField
 	passwordField     *ui.TextField
 	readOnlyField     *ui.TextField
@@ -115,38 +120,42 @@ type demoApp struct {
 	scrollForm        *ui.ScrollPanel
 	dynamicGrid       *ui.Grid
 	overlayBadge      *ui.Label
-	suspendedNotif    *core.NotificationState
 	framelessControls []core.Component
 	roundedControls   []core.Component
 	autoSizeControls  []core.Component
 
 	// Tab 2: CodeEditor & Text
-	codeDoc    *editor.Document
-	codeEditor *ui.CodeEditor
-	editorInfo *ui.Label
+	editorSuite *demokit.EditorSuite
+	codeEditor  *ui.CodeEditor
+	editorInfo  *ui.Label
 
 	// Tab 3: Virtualized Views & Output
+	virtualSuite *demokit.VirtualSuite
 	virtualSplit *ui.SplitPane
-	vListModel   *demoListModel
+	vListModel   *demokit.ListModel
 	vList        *ui.VirtualList
-	vTableModel  *demoTableModel
+	vTableModel  *demokit.TableModel
 	vTable       *ui.VirtualTable
-	vTreeModel   *demoTreeModel
+	vTreeModel   *demokit.TreeModel
 	vTree        *ui.VirtualTree
-	vStackModel  *demoStackModel
+	vStackModel  *demokit.StackModel
 	vStack       *ui.VirtualStack
 	vStackScroll *ui.ScrollPanel
 	outputPanel  *ui.OutputPanel
 
 	// Tab 4: Popups, System Tray, Window Frame, A11y & Platform
+	popupsSuite        *demokit.PopupsSuite
 	trayToggle         *ui.Toggle
 	trayActive         bool
 	trayClicks         int
+	trayPopoverWin     desktop.Window
+	trayPopoverMgr     *core.Manager
+	dragCard           *demokit.DragCard
+	dropSlot           *demokit.DropSlot
 	winFramelessToggle *ui.Toggle
 	winControlsToggle  *ui.Toggle
 	closePolicyRadio   *ui.RadioGroup
 	closePolicy        platform.CloseAction
-	unfocusedPopupID   core.PopupID
 	scopedShortcutID   core.ShortcutID
 	a11ySummary        *ui.Label
 	capSummary         *ui.Label
@@ -158,18 +167,11 @@ type demoApp struct {
 
 	// Profiling & telemetry state (throttled text formatting to keep FontContext cache warm)
 	mu                 sync.Mutex
-	framesTotal        uint64
-	lastSample         core.FrameSample
-	maxBuild           time.Duration
-	maxPaint           time.Duration
-	maxLayout          time.Duration
-	sumBuildNS         uint64
-	allocBytesSum      uint64
-	allocObjSum        uint64
-	bannerCache        throttledText
-	card1Cache         throttledText
-	card2Cache         throttledText
-	card3Cache         throttledText
+	frameStats         demokit.FrameStats
+	bannerCache        demokit.ThrottledText
+	card1Cache         demokit.ThrottledText
+	card2Cache         demokit.ThrottledText
+	card3Cache         demokit.ThrottledText
 	stressRunning      atomic.Bool
 	stressWarmupDone   atomic.Bool
 	stressQueued       atomic.Bool
@@ -203,33 +205,63 @@ func newDemoApp(flags demoFlags) *demoApp {
 	mgr.SetLanguageManager(langMgr)
 
 	icons := []*core.ImageResource{
-		makeProceduralIcon(20, color.NRGBA{R: 235, G: 180, B: 60, A: 255}, color.NRGBA{R: 180, G: 90, B: 20, A: 255}),
-		makeProceduralIcon(20, color.NRGBA{R: 70, G: 175, B: 240, A: 255}, color.NRGBA{R: 25, G: 95, B: 170, A: 255}),
-		makeProceduralIcon(20, color.NRGBA{R: 90, G: 210, B: 130, A: 255}, color.NRGBA{R: 30, G: 130, B: 65, A: 255}),
-		makeProceduralIcon(20, color.NRGBA{R: 230, G: 95, B: 95, A: 255}, color.NRGBA{R: 150, G: 35, B: 35, A: 255}),
+		demokit.MakeProceduralIcon(20, color.NRGBA{R: 235, G: 180, B: 60, A: 255}, color.NRGBA{R: 180, G: 90, B: 20, A: 255}),
+		demokit.MakeProceduralIcon(20, color.NRGBA{R: 70, G: 175, B: 240, A: 255}, color.NRGBA{R: 25, G: 95, B: 170, A: 255}),
+		demokit.MakeProceduralIcon(20, color.NRGBA{R: 90, G: 210, B: 130, A: 255}, color.NRGBA{R: 30, G: 130, B: 65, A: 255}),
+		demokit.MakeProceduralIcon(20, color.NRGBA{R: 230, G: 95, B: 95, A: 255}, color.NRGBA{R: 150, G: 35, B: 35, A: 255}),
 	}
-	banner := makeCheckerboardResource(144, 72,
+	banner := demokit.MakeCheckerboardResource(144, 72,
 		color.NRGBA{R: 50, G: 110, B: 190, A: 255},
 		color.NRGBA{R: 225, G: 175, B: 60, A: 255},
 	)
-	altBanner := makeCheckerboardResource(144, 72,
+	altBanner := demokit.MakeCheckerboardResource(144, 72,
 		color.NRGBA{R: 60, G: 175, B: 115, A: 255},
 		color.NRGBA{R: 35, G: 45, B: 65, A: 255},
 	)
 
+	light := buildLightTheme()
 	d := &demoApp{
-		flags:        flags,
-		manager:      mgr,
-		langMgr:      langMgr,
-		fonts:        fonts,
-		darkTheme:    dark,
-		lightTheme:   buildLightTheme(),
-		icons:        icons,
-		bannerImg:    banner,
-		altBanner:    altBanner,
-		autoTextStep: 1,
-		closePolicy:  platform.QuitApp,
-		jsonlBuf:     make([]byte, 0, 512),
+		flags:       flags,
+		manager:     mgr,
+		langMgr:     langMgr,
+		fonts:       fonts,
+		darkTheme:   dark,
+		lightTheme:  light,
+		icons:       icons,
+		bannerImg:   banner,
+		altBanner:   altBanner,
+		closePolicy: platform.QuitApp,
+		jsonlBuf:    make([]byte, 0, 512),
+	}
+	d.host = &demokit.Host{
+		Manager:    mgr,
+		Lang:       langMgr,
+		DarkTheme:  dark,
+		LightTheme: light,
+		Icons:      icons,
+		BannerImg:  banner,
+		AltBanner:  altBanner,
+		Compact:    false,
+		Logf:       d.logf,
+		CopyText: func(text string) {
+			if d.window != nil && text != "" {
+				_ = d.window.SetClipboardText(text)
+			}
+		},
+		IsStressRunning: d.stressRunning.Load,
+	}
+	d.shell = demokit.NewShellState(d.host)
+	d.shell.OnLocaleApplied = func(_ string) {
+		if d.subMgr != nil {
+			d.subMgr.RefreshLocale()
+		}
+		d.card1Cache.Reset()
+		d.card2Cache.Reset()
+		d.card3Cache.Reset()
+		d.updateEditorInfo()
+		if d.trayActive && d.app != nil {
+			d.setTrayEnabled(true)
+		}
 	}
 
 	var fallbackClip string

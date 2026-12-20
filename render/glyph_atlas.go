@@ -20,6 +20,8 @@ type GlyphAtlas struct {
 	overflows       int
 }
 
+// NewGlyphAtlas creates a square [GlyphAtlas] of size x size pixels with the
+// top-left 2x2 solid white corner reserved.
 func NewGlyphAtlas(size int) *GlyphAtlas {
 	a := &GlyphAtlas{size: size, entries: make(map[*image.Alpha]image.Rectangle, 256)}
 	a.resetCursor()
@@ -36,8 +38,15 @@ func (a *GlyphAtlas) resetCursor() {
 	}
 }
 
-func (a *GlyphAtlas) Size() int      { return a.size }
+// Size returns the width and height of the square atlas in pixels.
+func (a *GlyphAtlas) Size() int { return a.size }
+
+// Overflows returns the number of [GlyphAtlas.Place] calls that did not fit
+// since the last [GlyphAtlas.Reset].
 func (a *GlyphAtlas) Overflows() int { return a.overflows }
+
+// EntryCount returns the number of unique glyph masks currently packed in the
+// atlas (0 if a is nil).
 func (a *GlyphAtlas) EntryCount() int {
 	if a == nil {
 		return 0
@@ -45,8 +54,12 @@ func (a *GlyphAtlas) EntryCount() int {
 	return len(a.entries)
 }
 
+// UpdatesSince returns all [GlyphUpload] entries appended at or after index.
 func (a *GlyphAtlas) UpdatesSince(index int) []GlyphUpload { return a.updates[index:] }
-func (a *GlyphAtlas) UpdateCount() int                     { return len(a.updates) }
+
+// UpdateCount returns the total number of [GlyphUpload] entries recorded since
+// the last [GlyphAtlas.Reset].
+func (a *GlyphAtlas) UpdateCount() int { return len(a.updates) }
 
 // TakeDirtySheet returns the coalesced dirty region and backing pixel sheet
 // (with stride == a.Size()) accumulated since the previous TakeDirtySheet call.
@@ -88,6 +101,8 @@ func (a *GlyphAtlas) Reset() {
 	}
 }
 
+// Place returns the atlas rectangle for mask, packing it if not yet present,
+// and reports whether it fit.
 func (a *GlyphAtlas) Place(mask *image.Alpha) (image.Rectangle, bool) {
 	if a == nil || mask == nil || mask.Bounds().Empty() {
 		return image.Rectangle{}, false

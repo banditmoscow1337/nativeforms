@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
 	"github.com/banditmoscow1337/nativeforms/core"
-	"github.com/banditmoscow1337/nativeforms/editor"
 	"github.com/banditmoscow1337/nativeforms/font"
 	"github.com/banditmoscow1337/nativeforms/platform/android"
 	ui "github.com/banditmoscow1337/nativeforms/widgets"
@@ -29,6 +29,7 @@ type HostCallbacks interface {
 	ClipboardWrite(text string)
 	Haptic(kind int32)
 	OpenFileDialog(requestID int32, mode int32, defaultName string)
+	OpenExternal(uriOrPath, mimeType string) error
 	ShapeText(text string, size, scale float32) []byte
 }
 
@@ -45,14 +46,14 @@ type demoApp struct {
 	app     *android.App
 	langMgr *core.LanguageManager
 
+	host       *demokit.Host
+	shell      *demokit.ShellState
 	darkTheme  core.Theme
 	lightTheme core.Theme
-	isLight    bool
 
 	icons       []*core.ImageResource
-	bannerImg   *core.ImageResource
-	altBanner   *core.ImageResource
-	usingAltImg bool
+	bannerImg *core.ImageResource
+	altBanner *core.ImageResource
 
 	// Shell
 	root        *ui.Panel
@@ -65,6 +66,7 @@ type demoApp struct {
 	perfBanner  *ui.Label
 
 	// Controls tab
+	controlsSuite     *demokit.ControlsSuite
 	scrollForm        *ui.ScrollPanel
 	menuBar           *ui.MenuBar
 	topToolbar        *ui.Toolbar
@@ -99,49 +101,55 @@ type demoApp struct {
 	dynamicGrid       *ui.Grid
 	imageWidget       *ui.Image
 	overlayBadge      *ui.Label
-	canvasWidget      *customCanvasWidget
+	canvasWidget      *demokit.CustomCanvasWidget
 	interactiveCanvas *ui.InteractiveCanvas
 	swatchGrid        *ui.SwatchGrid
 	layerList         *ui.LayerList
 	frameStrip        *ui.FrameStrip
 	overflowLabel     *ui.Label
 	overflowBtn       *ui.Button
+	strikeLabel       *ui.Label
+	clampedLabel      *ui.Label
+	swipeCard         *ui.SwipeContainer
+	swipeStatus       *ui.Label
 	framelessControls []core.Component
 	roundedControls   []core.Component
 	autoSizeControls  []core.Component
-	clickCount        int
-	autoTextStep      int
 
 	// Editor & Output tab
+	editorSuite *demokit.EditorSuite
 	editorSplit *ui.SplitPane
-	codeDoc     *editor.Document
 	codeEditor  *ui.CodeEditor
 	editorInfo  *ui.Label
 	outputPanel *ui.OutputPanel
 
 	// Virtual tab
+	virtualSuite *demokit.VirtualSuite
 	virtualMode  *ui.SegmentedControl
-	vListModel   *demoListModel
+	vListModel   *demokit.ListModel
 	vList        *ui.VirtualList
-	vTableModel  *demoTableModel
+	vTableModel  *demokit.TableModel
 	vTable       *ui.VirtualTable
-	vTreeModel   *demoTreeModel
+	vTreeModel   *demokit.TreeModel
 	vTree        *ui.VirtualTree
-	vStackModel  *demoStackModel
+	vStackModel  *demokit.StackModel
 	vStack       *ui.VirtualStack
 	vStackScroll *ui.ScrollPanel
 
 	// Nav, Popups & Platform tab
+	popupsSuite          *demokit.PopupsSuite
 	navStack             *ui.NavStack
 	backStatusLabel      *ui.Label
 	backReturnTabToggle  *ui.Toggle
 	backReturnToControls bool
 	backHandledCount     atomic.Int64
-	unfocusedPopupID     core.PopupID
-	suspendedNotif       *core.NotificationState
+	dragCard             *demokit.DragCard
+	dropSlot             *demokit.DropSlot
 	clipField            *ui.TextField
 	a11ySummary          *ui.Label
 	insetsLabel          *ui.Label
+	deepLinkLabel        *ui.Label
+	lifecycleLabel       *ui.Label
 	capSummary           *ui.Label
 
 	// Profiler tab & telemetry
@@ -151,16 +159,9 @@ type demoApp struct {
 	stressRunning     atomic.Bool
 	stressStep        atomic.Int64
 
-	perfMu        sync.Mutex
-	frameCount    uint64
-	lastSample    core.FrameSample
-	maxBuild      time.Duration
-	maxLayout     time.Duration
-	maxPaint      time.Duration
-	sumBuildNS    uint64
-	allocBytesSum uint64
-	allocObjSum   uint64
-	lastSummary   string
+	frameStats  demokit.FrameStats
+	perfMu      sync.Mutex
+	lastSummary string
 }
 
 // NewSession initializes the full-featured Android demo UI and attaches it to host callbacks.
@@ -172,13 +173,32 @@ func NewSession(host HostCallbacks) (*Session, error) {
 		darkTheme:  core.MobileTheme(),
 		lightTheme: core.MobileLightTheme(),
 		icons: []*core.ImageResource{
-			makeProceduralIcon(28, color.NRGBA{80, 175, 255, 255}, color.NRGBA{28, 76, 170, 255}),
-			makeProceduralIcon(28, color.NRGBA{90, 225, 165, 255}, color.NRGBA{20, 120, 80, 255}),
-			makeProceduralIcon(28, color.NRGBA{250, 185, 70, 255}, color.NRGBA{185, 85, 20, 255}),
-			makeProceduralIcon(28, color.NRGBA{240, 100, 140, 255}, color.NRGBA{150, 35, 75, 255}),
+			demokit.MakeProceduralIcon(28, color.NRGBA{80, 175, 255, 255}, color.NRGBA{28, 76, 170, 255}),
+			demokit.MakeProceduralIcon(28, color.NRGBA{90, 225, 165, 255}, color.NRGBA{20, 120, 80, 255}),
+			demokit.MakeProceduralIcon(28, color.NRGBA{250, 185, 70, 255}, color.NRGBA{185, 85, 20, 255}),
+			demokit.MakeProceduralIcon(28, color.NRGBA{240, 100, 140, 255}, color.NRGBA{150, 35, 75, 255}),
 		},
-		bannerImg: makeCheckerboardResource(180, 110, color.NRGBA{52, 92, 165, 255}, color.NRGBA{28, 44, 78, 255}),
-		altBanner: makeCheckerboardResource(180, 110, color.NRGBA{45, 145, 110, 255}, color.NRGBA{20, 70, 58, 255}),
+		bannerImg: demokit.MakeCheckerboardResource(180, 110, color.NRGBA{52, 92, 165, 255}, color.NRGBA{28, 44, 78, 255}),
+		altBanner: demokit.MakeCheckerboardResource(180, 110, color.NRGBA{45, 145, 110, 255}, color.NRGBA{20, 70, 58, 255}),
+	}
+	d.host = &demokit.Host{
+		Manager:         mgr,
+		Lang:            d.langMgr,
+		DarkTheme:       d.darkTheme,
+		LightTheme:      d.lightTheme,
+		Icons:           d.icons,
+		BannerImg:       d.bannerImg,
+		AltBanner:       d.altBanner,
+		Compact:         true,
+		Logf:            d.logf,
+		OnHaptic:        d.haptic,
+		CopyText:        d.copyToClipboard,
+		IsStressRunning: d.stressRunning.Load,
+		OnStateSync:     d.updateBackStatus,
+	}
+	d.shell = demokit.NewShellState(d.host)
+	d.shell.OnLocaleApplied = func(_ string) {
+		d.updateEditorInfo()
 	}
 	mgr.SetTheme(d.darkTheme)
 	mgr.SetLanguageManager(d.langMgr)
@@ -211,6 +231,19 @@ func NewSession(host HostCallbacks) (*Session, error) {
 				return true
 			}
 			return false
+		},
+		OnDeepLink: func(uri string) {
+			if d.deepLinkLabel != nil {
+				d.deepLinkLabel.SetText("DeepLink: " + uri)
+			}
+			d.logf("OnDeepLink: %s", uri)
+			d.manager.Notify("DeepLink: " + uri)
+		},
+		OnLifecycle: func(state android.LifecycleState) {
+			if d.lifecycleLabel != nil {
+				d.lifecycleLabel.SetText(fmt.Sprintf("Lifecycle: state=%d", state))
+			}
+			d.logf("OnLifecycle: state=%d", state)
 		},
 	})
 	if err != nil {
@@ -311,6 +344,20 @@ func (d *demoApp) buildUI() {
 	d.root.CornerRadius = 0.01
 	d.root.Add(d.drawer)
 	d.manager.SetRoot(d.root)
+
+	d.shell.Header = d.header
+	d.shell.Footer = d.footer
+	d.shell.Tabs = d.tabs
+	d.shell.LangSelect = d.langSelect
+	d.shell.ComboScale = d.comboBox
+	d.shell.CodeEditor = d.codeEditor
+	d.shell.ProgressBar = d.progressBar
+	d.shell.OverlayBadge = d.overlayBadge
+	d.shell.SwatchGrid = d.swatchGrid
+	d.shell.FramelessControls = d.framelessControls
+	d.shell.RoundedControls = d.roundedControls
+	d.shell.AutoSizeControls = d.autoSizeControls
+
 	d.updateEditorInfo()
 	d.updateBackStatus()
 }
@@ -369,24 +416,9 @@ func (d *demoApp) buildDrawerSidebar() core.Component {
 
 func (d *demoApp) setupFrameObserver(trackAllocs bool) {
 	d.manager.SetFrameObserver(func(sample core.FrameSample) {
+		n := d.frameStats.Record(sample)
 		total := sample.Build + sample.Layout + sample.Paint + sample.Upload + sample.Present
-		d.perfMu.Lock()
-		d.frameCount++
-		n := d.frameCount
-		d.lastSample = sample
-		if sample.Build > d.maxBuild {
-			d.maxBuild = sample.Build
-		}
-		if sample.Layout > d.maxLayout {
-			d.maxLayout = sample.Layout
-		}
-		if sample.Paint > d.maxPaint {
-			d.maxPaint = sample.Paint
-		}
-		d.sumBuildNS += uint64(sample.Build)
-		d.allocBytesSum += sample.AllocBytes
-		d.allocObjSum += sample.AllocObjects
-		d.lastSummary = fmt.Sprintf(
+		summary := fmt.Sprintf(
 			"frame=%d backend=%s total=%.2fms (build=%.2f paint=%.2f present=%.2f) allocs=%d (%dB) cmds=%d",
 			n,
 			sample.Backend,
@@ -398,19 +430,18 @@ func (d *demoApp) setupFrameObserver(trackAllocs bool) {
 			sample.AllocBytes,
 			sample.Commands,
 		)
+		d.perfMu.Lock()
+		d.lastSummary = summary
 		d.perfMu.Unlock()
 	}, core.FrameObserverOptions{TrackAllocations: trackAllocs})
 }
 
 func (d *demoApp) shortPerfSummary() string {
-	d.perfMu.Lock()
-	n := d.frameCount
-	s := d.lastSample
-	d.perfMu.Unlock()
-	if n == 0 {
+	snap := d.frameStats.Snapshot()
+	if snap.Frames == 0 {
 		return "0f"
 	}
-	return fmt.Sprintf("%df | %v | %d cmd", n, s.Build.Round(time.Microsecond), s.Commands)
+	return fmt.Sprintf("%df | %v | %d cmd", snap.Frames, snap.Last.Build.Round(time.Microsecond), snap.Last.Commands)
 }
 
 func (d *demoApp) tr(key string) string {
@@ -428,359 +459,5 @@ func (d *demoApp) logf(format string, args ...any) {
 	}
 	if d.outputPanel != nil {
 		d.outputPanel.AppendText("[DEMO] " + msg + "\n")
-	}
-}
-
-func (d *demoApp) haptic(kind int32) {
-	if d.app != nil {
-		d.app.Haptic(kind)
-	}
-}
-
-func (d *demoApp) copyToClipboard(text string) {
-	if d.app == nil {
-		return
-	}
-	if err := d.app.SetClipboardText(text); err == nil {
-		d.manager.Notify("Copied to clipboard")
-		d.logf("ClipboardWrite: %q", text)
-	} else {
-		d.logf("ClipboardWrite err: %v", err)
-	}
-}
-
-func (d *demoApp) runFileDialogAsync(mode string) {
-	if d.app == nil {
-		return
-	}
-	go func() {
-		var path string
-		var err error
-		switch mode {
-		case "open":
-			path, err = d.app.OpenFile()
-		case "folder":
-			path, err = d.app.OpenFolder()
-		case "save":
-			path, err = d.app.SaveFile("nativeforms-demo.txt")
-		}
-		d.app.Post(func() {
-			if err != nil {
-				d.logf("SAF %s: %v", mode, err)
-				d.manager.Notifyf("SAF %s: %v", mode, err)
-			} else {
-				d.logf("SAF %s: %s", mode, path)
-				d.manager.Notifyf("SAF %s OK", mode)
-			}
-		})
-	}()
-}
-
-func (d *demoApp) setLanguage(locale string) {
-	if locale != "en" && locale != "ru" {
-		locale = "en"
-	}
-	if d.manager.Locale() == locale {
-		return
-	}
-	d.manager.SetLocale(locale)
-	if d.langSelect != nil && d.langSelect.SelectedID != locale {
-		d.langSelect.SetSelected(locale)
-	}
-	d.updateEditorInfo()
-	d.logf("Locale -> %s", locale)
-}
-
-func (d *demoApp) toggleLanguage() {
-	if d.manager.Locale() == "ru" {
-		d.setLanguage("en")
-	} else {
-		d.setLanguage("ru")
-	}
-}
-
-func (d *demoApp) applyTheme(light bool) {
-	d.isLight = light
-	if light {
-		if d.codeEditor != nil {
-			d.codeEditor.Palette = lightSyntaxPalette()
-		}
-		d.manager.SetTheme(d.lightTheme)
-		if d.header != nil {
-			d.header.Background = d.lightTheme.Header
-			d.header.Border = d.lightTheme.Border
-		}
-		if d.footer != nil {
-			d.footer.Background = d.lightTheme.Header
-			d.footer.Border = d.lightTheme.Border
-		}
-		d.logf("Theme -> Mobile Light")
-	} else {
-		if d.codeEditor != nil {
-			d.codeEditor.Palette = darkSyntaxPalette()
-		}
-		d.manager.SetTheme(d.darkTheme)
-		if d.header != nil {
-			d.header.Background = d.darkTheme.Header
-			d.header.Border = d.darkTheme.Border
-		}
-		if d.footer != nil {
-			d.footer.Background = d.darkTheme.Header
-			d.footer.Border = d.darkTheme.Border
-		}
-		d.logf("Theme -> Mobile Dark")
-	}
-}
-
-func (d *demoApp) toggleTheme() {
-	d.applyTheme(!d.isLight)
-}
-
-func (d *demoApp) setDisplayScale(scale float32) {
-	if !(scale > 0 && scale <= 8) {
-		scale = 1
-	}
-	d.manager.SetDisplayScale(scale)
-	if d.comboBox != nil {
-		id := fmt.Sprintf("%.3f", scale)
-		if d.comboBox.SelectedID != id {
-			d.comboBox.SetSelected(id)
-		}
-	}
-	d.logf("DisplayScale -> %.3fx", scale)
-}
-
-func (d *demoApp) setFramelessControls(frameless bool) {
-	for _, comp := range d.framelessControls {
-		if comp != nil {
-			comp.UIState().SetFrameless(frameless)
-		}
-	}
-	d.logf("Frameless = %v", frameless)
-}
-
-func (d *demoApp) setControlsCornerRadius(radius float32) {
-	d.darkTheme.CornerRadius = radius
-	d.lightTheme.CornerRadius = radius
-	for _, comp := range d.roundedControls {
-		if comp != nil {
-			comp.UIState().SetCornerRadius(radius)
-		}
-	}
-	if d.isLight {
-		d.manager.SetTheme(d.lightTheme)
-	} else {
-		d.manager.SetTheme(d.darkTheme)
-	}
-	d.logf("CornerRadius -> %.0f px", radius)
-}
-
-func (d *demoApp) setControlsAutoSize(enabled bool) {
-	for _, comp := range d.autoSizeControls {
-		if comp != nil {
-			comp.UIState().SetAutoSize(enabled)
-			if enabled {
-				comp.UIState().SizeToText()
-			}
-		}
-	}
-	d.logf("AutoSize = %v", enabled)
-}
-
-func (d *demoApp) applyPickedAccentColor(c core.Color) {
-	hover := core.Color{
-		R: min(1, c.R+0.12),
-		G: min(1, c.G+0.12),
-		B: min(1, c.B+0.12),
-		A: c.A,
-	}
-	d.darkTheme.Accent = c
-	d.darkTheme.AccentHover = hover
-	d.lightTheme.Accent = c
-	d.lightTheme.AccentHover = hover
-	if d.progressBar != nil {
-		d.progressBar.Fill = c
-	}
-	if d.overlayBadge != nil {
-		d.overlayBadge.Background = c.WithAlpha(0.85)
-		if 0.2126*c.R+0.7152*c.G+0.0722*c.B > 0.45 {
-			d.overlayBadge.Color = core.RGBA(15, 18, 24, 255)
-		} else {
-			d.overlayBadge.Color = core.RGBA(255, 255, 255, 255)
-		}
-	}
-	if d.swatchGrid != nil {
-		d.swatchGrid.SetSelected(c)
-	}
-	if d.isLight {
-		d.manager.SetTheme(d.lightTheme)
-	} else {
-		d.manager.SetTheme(d.darkTheme)
-	}
-	d.logf("Accent -> %s", c.HexAlpha())
-}
-
-func (d *demoApp) openDynamicTab() {
-	id := fmt.Sprintf("dyn-%d", time.Now().UnixNano()%10000)
-	content := ui.NewStack(core.Vertical, 10)
-	content.Padding = core.All(16)
-	var locked bool
-	infoLbl := ui.NewLabel("")
-	infoLbl.SetLocaleSizePolicy(core.LocaleSizeWrapHeight)
-	infoLbl.SetOnLocaleChange(func(lm *core.LanguageManager) {
-		infoLbl.SetText(lm.Trf("tab.dyn_info", id))
-	})
-	btnDirty := ui.NewButtonKey("tab.dyn_dirty", func() {
-		d.tabs.SetDirty(id, true)
-	})
-	btnLock := ui.NewButtonKey("tab.dyn_lock", func() {
-		locked = !locked
-		d.tabs.SetNonClosable(id, locked)
-		d.logf("Tab %s locked=%v", id, locked)
-	})
-	content.Add(infoLbl, btnDirty, btnLock)
-	d.tabs.Open(ui.Tab{
-		ID:      id,
-		Title:   d.trf("tab.dyn_title", id),
-		Icon:    d.icons[2],
-		Content: content,
-		Dirty:   true,
-	})
-}
-
-// --- Exported gomobile-compatible Session API ---
-
-// SelectTab switches the active demo tab ("controls", "editor", "virtual", "list10k", "nav", or "profiler").
-func (s *Session) SelectTab(id string) {
-	if s == nil || s.demo == nil || s.demo.tabs == nil {
-		return
-	}
-	if id == "list10k" {
-		s.demo.tabs.Select("virtual")
-		s.demo.selectVirtualSubView("list")
-		return
-	}
-	s.demo.tabs.Select(id)
-}
-
-// LastFrameSummary returns the most recent FrameObserver telemetry summary.
-func (s *Session) LastFrameSummary() string {
-	if s == nil || s.demo == nil {
-		return ""
-	}
-	s.demo.perfMu.Lock()
-	defer s.demo.perfMu.Unlock()
-	return s.demo.lastSummary
-}
-
-// OnSurfaceCreated forwards the ANativeWindow pointer, physical dimensions, and density to [android.Bridge.OnSurfaceCreated].
-func (s *Session) OnSurfaceCreated(windowPtr int64, width, height int32, density float32) {
-	s.bridge.OnSurfaceCreated(windowPtr, width, height, density)
-}
-
-// OnSurfaceChanged forwards updated surface dimensions and density to [android.Bridge.OnSurfaceChanged].
-func (s *Session) OnSurfaceChanged(width, height int32, density float32) {
-	s.bridge.OnSurfaceChanged(width, height, density)
-}
-
-// OnSurfaceDestroyed detaches the native surface while keeping the demo UI state alive.
-func (s *Session) OnSurfaceDestroyed() {
-	s.bridge.OnSurfaceDestroyed()
-}
-
-// OnConfigurationChanged forwards Android dark-mode and font-scale changes to [android.Bridge.OnConfigurationChanged].
-func (s *Session) OnConfigurationChanged(darkMode bool, fontScale float32) {
-	s.bridge.OnConfigurationChanged(darkMode, fontScale)
-}
-
-// OnFrame steps one Choreographer vsync frame and returns true if another frame should be scheduled.
-func (s *Session) OnFrame(nowNanos int64) bool {
-	return s.bridge.OnFrame(nowNanos)
-}
-
-// OnTouch delivers a touch pointer event in physical surface pixels.
-func (s *Session) OnTouch(action, pointerID int32, x, y float32) {
-	s.bridge.OnTouch(action, pointerID, x, y)
-}
-
-// OnInsetsChanged forwards system bar, display cutout, and IME insets in physical pixels.
-func (s *Session) OnInsetsChanged(top, right, bottom, left, imeBottom float32) {
-	s.bridge.OnInsetsChanged(top, right, bottom, left, imeBottom)
-}
-
-// OnBackPressed routes Android Back navigation through the active UI and updates demo Back telemetry.
-func (s *Session) OnBackPressed() bool {
-	handled := s.bridge.OnBackPressed()
-	if handled && s.demo != nil {
-		s.demo.backHandledCount.Add(1)
-		s.demo.updateBackStatus()
-	}
-	return handled
-}
-
-// OnCommitText forwards committed IME text from Android InputConnection.commitText.
-func (s *Session) OnCommitText(text string) {
-	s.bridge.OnCommitText(text)
-}
-
-// OnSetComposing forwards active IME composition updates from InputConnection.setComposingText.
-func (s *Session) OnSetComposing(text string, cursorPos int32) {
-	s.bridge.OnSetComposing(text, cursorPos)
-}
-
-// OnFinishComposing finalizes the active IME composition.
-func (s *Session) OnFinishComposing() {
-	s.bridge.OnFinishComposing()
-}
-
-// OnDeleteSurrounding deletes UTF-16 code units around the caret.
-func (s *Session) OnDeleteSurrounding(beforeLength, afterLength int32) {
-	s.bridge.OnDeleteSurrounding(beforeLength, afterLength)
-}
-
-// OnSetSelection moves the active text selection using absolute UTF-16 offsets.
-func (s *Session) OnSetSelection(start, end int32) {
-	s.bridge.OnSetSelection(start, end)
-}
-
-// OnFileDialogResult completes a pending Storage Access Framework file dialog request.
-func (s *Session) OnFileDialogResult(requestID int32, path, errMsg string) {
-	s.bridge.OnFileDialogResult(requestID, path, errMsg)
-}
-
-// GetTextBeforeCursor returns up to maxLen UTF-16 code units before the current selection.
-func (s *Session) GetTextBeforeCursor(maxLen int32) string {
-	return s.bridge.GetTextBeforeCursor(maxLen)
-}
-
-// GetTextAfterCursor returns up to maxLen UTF-16 code units after the current selection.
-func (s *Session) GetTextAfterCursor(maxLen int32) string {
-	return s.bridge.GetTextAfterCursor(maxLen)
-}
-
-// GetSelectedText returns the currently selected text for InputConnection.getSelectedText.
-func (s *Session) GetSelectedText() string {
-	return s.bridge.GetSelectedText()
-}
-
-// GetSelectionStart returns the absolute UTF-16 selection start offset, or -1 if unfocused.
-func (s *Session) GetSelectionStart() int32 {
-	return s.bridge.GetSelectionStart()
-}
-
-// GetSelectionEnd returns the absolute UTF-16 selection end offset, or -1 if unfocused.
-func (s *Session) GetSelectionEnd() int32 {
-	return s.bridge.GetSelectionEnd()
-}
-
-// Close stops background demo tasks and shuts down the underlying [android.App].
-func (s *Session) Close() {
-	if s != nil {
-		if s.demo != nil {
-			s.demo.stressRunning.Store(false)
-		}
-		if s.app != nil {
-			s.app.Quit()
-		}
 	}
 }

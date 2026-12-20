@@ -14,6 +14,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
+// Run starts a single-window AppKit [App] loop for w and returns when the window closes.
 func (w *Window) Run() error { return Run(w) }
 
 // App owns the AppKit event loop and survives hidden or closed windows.
@@ -34,8 +35,11 @@ type App struct {
 	trayActions map[int]func()
 }
 
+// NewApp creates a macOS [App] owning an AppKit event loop.
 func NewApp() *App { return &App{} }
 
+// Add registers w with a. While [App.Run] is active, call Add only on the main
+// AppKit UI thread (or via [App.Post]).
 func (a *App) Add(w *Window) error {
 	if a == nil || w == nil || w.manager == nil {
 		return fmt.Errorf("darwin: nil app, window or manager")
@@ -86,6 +90,8 @@ func (a *App) wake() {
 	a.wakeMu.Unlock()
 }
 
+// Post schedules fn to run on the AppKit main thread and wakes the event loop.
+// It is safe for concurrent use.
 func (a *App) Post(fn func()) {
 	if a == nil {
 		return
@@ -93,6 +99,8 @@ func (a *App) Post(fn func()) {
 	a.queue.Post(fn)
 }
 
+// Quit requests termination of [App.Run] and wakes the AppKit event loop.
+// It is safe for concurrent use.
 func (a *App) Quit() {
 	if a == nil {
 		return
@@ -120,6 +128,8 @@ type application struct {
 var activeApplication *application
 var viewWindows = make(map[objc.ID]*Window)
 
+// Run creates a temporary [App], registers windows, and runs the AppKit event
+// loop until all windows and tray items are closed.
 func Run(windows ...*Window) error {
 	a := NewApp()
 	a.autoQuit = true
@@ -140,6 +150,8 @@ func (a *App) needsCoreText() bool {
 	return len(a.windows) == 0
 }
 
+// Run executes the AppKit event loop on the main OS thread until [App.Quit] is
+// called. Callers must pin the main goroutine with runtime.LockOSThread in init.
 func (a *App) Run() error {
 	if a == nil {
 		return fmt.Errorf("darwin: nil app")

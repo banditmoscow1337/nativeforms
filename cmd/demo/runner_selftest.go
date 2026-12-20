@@ -55,7 +55,7 @@ func (d *demoApp) stepStressWorkload(step int) {
 			d.scrollForm.Scroll(-400)
 		}
 	case "editor":
-		lineCount := d.codeDoc.LineCount()
+		lineCount := d.editorSuite.Doc.LineCount()
 		targetLine := (step * 97) % max(1, lineCount)
 		d.codeEditor.ScrollToLine(targetLine)
 		if step%10 == 0 {
@@ -101,11 +101,11 @@ func (d *demoApp) runSelfTests() {
 	}
 
 	// 1. Light & Dark theme migration test
-	wasLight := d.isLight
+	wasLight := d.shell.IsLight
 	d.toggleTheme()
-	check("Theme toggle updates Manager.Theme().IsLight()", d.manager.Theme().IsLight() == d.isLight)
+	check("Theme toggle updates Manager.Theme().IsLight()", d.manager.Theme().IsLight() == d.shell.IsLight)
 	check("Root panel background migrates with theme", d.manager.Root().(*ui.Panel).Background == d.manager.Theme().Panel)
-	if d.isLight != wasLight {
+	if d.shell.IsLight != wasLight {
 		d.toggleTheme()
 	}
 
@@ -153,7 +153,7 @@ func (d *demoApp) runSelfTests() {
 	shortSz := d.autoSizeBtn.SizeToText()
 	d.autoSizeBtn.SetText("Long localized button text with automatic size fitting")
 	longSz := d.autoSizeBtn.SizeToText()
-	d.autoSizeBtn.SetText(d.tr("ctrl.autosize_sample_1"))
+	d.autoSizeBtn.SetText(d.tr("ctrl.autosize_1"))
 	d.autoSizeBtn.SizeToText()
 	check("SizeToText & AutoSize dynamically resize button to text width", shortSz.X > 0 && longSz.X > shortSz.X*1.5)
 
@@ -186,16 +186,17 @@ func (d *demoApp) runSelfTests() {
 	d.radioGroup.SetSelected("contain")
 
 	// 11. CodeEditor & Document & ContextMenu & GoToDefinition test
-	vBefore := d.codeDoc.Version()
-	ch, err := d.codeDoc.Apply([]editor.Edit{{Start: 0, End: 0, Text: "// header\n"}})
+	doc := d.editorSuite.Doc
+	vBefore := doc.Version()
+	ch, err := doc.Apply([]editor.Edit{{Start: 0, End: 0, Text: "// header\n"}})
 	check("editor.Document.Apply increments version", err == nil && ch.Version == vBefore+1)
-	_, undone := d.codeDoc.Undo()
-	check("editor.Document.Undo restores content", undone && d.codeDoc.Version() == vBefore+2)
-	_, redone := d.codeDoc.Redo()
+	_, undone := doc.Undo()
+	check("editor.Document.Undo restores content", undone && doc.Version() == vBefore+2)
+	_, redone := doc.Redo()
 	check("editor.Document.Redo re-applies edit", redone)
-	_, _ = d.codeDoc.Undo()
+	_, _ = doc.Undo()
 
-	callIdx := strings.Index(d.codeDoc.Text(), "ComputeScore(128")
+	callIdx := strings.Index(doc.Text(), "ComputeScore(128")
 	if callIdx >= 0 {
 		d.codeEditor.SetSelection(callIdx, callIdx)
 		sym, _, _ := d.codeEditor.SymbolAtCaret()
@@ -236,9 +237,9 @@ func (d *demoApp) runSelfTests() {
 	tree := d.manager.AccessibilitySnapshot()
 	check("AccessibilitySnapshot produces non-empty tree", len(tree.Nodes) > 5)
 	btnID := d.btnCounter.UIState().AccessibilityID()
-	beforeClicks := d.clickCount
+	beforeClicks := d.controlsSuite.ClickCount
 	activated := d.manager.PerformAccessibilityAction(btnID, core.AccessibilityActivate, "")
-	check("PerformAccessibilityAction activates Button", activated && d.clickCount == beforeClicks+1)
+	check("PerformAccessibilityAction activates Button", activated && d.controlsSuite.ClickCount == beforeClicks+1)
 
 	cpID := d.colorPicker.UIState().AccessibilityID()
 	cpActed := d.manager.PerformAccessibilityAction(cpID, core.AccessibilitySetValue, "#E2AE3A")
@@ -319,6 +320,46 @@ func (d *demoApp) runSelfTests() {
 		enFileMenu == "File" && ruFileMenu == "Файл" &&
 			enTab0 != ruTab0 && enPlaceholder == "Enter number..." && ruPlaceholder == "Введите число...")
 	d.setLanguage(origLoc)
+
+	// 19. TimeGrid primitives: Drag & Drop cards, Anchored Popover + compact TimePicker, TextField highlights, NotifyAction
+	d.tabs.Select("popups")
+	if d.flags.headless {
+		d.manager.BeginFrame(d.flags.width, d.flags.height, 0.016)
+	}
+	if d.dragCard != nil && d.dropSlot != nil {
+		cb := d.dragCard.Bounds()
+		sb := d.dropSlot.Bounds()
+		if !cb.Empty() && !sb.Empty() {
+			d.manager.HandleEvent(core.Event{Type: core.PointerDown, X: cb.X + cb.W*0.5, Y: cb.Y + cb.H*0.5, Button: core.MouseLeft})
+			d.manager.HandleEvent(core.Event{Type: core.PointerMove, X: cb.X + cb.W*0.5 + 10, Y: cb.Y + cb.H*0.5})
+			d.manager.HandleEvent(core.Event{Type: core.PointerMove, X: sb.X + sb.W*0.5, Y: sb.Y + sb.H*0.5})
+			d.manager.HandleEvent(core.Event{Type: core.PointerUp, X: sb.X + sb.W*0.5, Y: sb.Y + sb.H*0.5, Button: core.MouseLeft})
+			check("Drag & Drop transfers card payload onto DropTarget slot", d.dropSlot.Dropped() == "JIRA-42 Fix sync")
+		}
+	}
+	popPicker := ui.NewTimePicker(16, 0, nil)
+	popID := d.manager.OpenAnchoredPopover(popPicker, core.PopoverOptions{
+		Anchor:                func() core.Rect { return core.Rect{X: 120, Y: 120, W: 80, H: 32} },
+		PreferredSide:         core.PopoverSideBottom,
+		Offset:                6,
+		DismissOnOutsideClick: true,
+	})
+	if d.flags.headless {
+		d.manager.BeginFrame(d.flags.width, d.flags.height, 0.016)
+	}
+	check("OpenAnchoredPopover keeps TimePicker compact (<= 260 dp)", popID != 0 && popPicker.Bounds().W > 0 && popPicker.Bounds().W <= 260)
+	d.manager.ClosePopup(popID)
+
+	// 20. Typography (Strikethrough, MaxLines), SwipeContainer & CodeEditor Diagnostics/DebugLine
+	check("Label supports Strikethrough and MaxLines(2)", d.strikeLabel != nil && d.strikeLabel.Font.Strikethrough && d.clampedLabel != nil && d.clampedLabel.MaxLines == 2)
+	check("CodeEditor Diagnostics & DebugLine active", len(d.codeEditor.Diagnostics()) >= 2 && d.codeEditor.DebugLine() == 16)
+	if d.swipeCard != nil {
+		d.swipeCard.OnSwipeRight()
+		check("SwipeContainer triggers OnSwipeRight callback", strings.Contains(d.swipeStatus.Text, "RIGHT"))
+		d.swipeStatus.SetText("Swipe left/right (or drag) — Archive / Done")
+		d.manager.ClearNotifications()
+	}
+	d.tabs.Select("controls")
 
 	msg := d.trf("selftest.done_fmt", passed, failed)
 	d.manager.Notify(msg)

@@ -5,8 +5,12 @@ import "time"
 const (
 	longPressDuration = 450 * time.Millisecond
 	touchSlopDP       = float32(8)
+	doubleTapWindow   = 300 * time.Millisecond
+	doubleTapRadiusDP = float32(24)
 )
 
+// HandleEvent processes pending callbacks and routes event through popups,
+// focused/hit components, shortcuts, and the unhandled-event fallback.
 func (manager *Manager) HandleEvent(event Event) bool {
 	manager.ProcessPending()
 	manager.mu.RLock()
@@ -34,12 +38,15 @@ func (manager *Manager) HandleEvent(event Event) bool {
 	return handled || (visible && interactive && root != nil && consumeUnhandled)
 }
 
+// SetConsumeUnhandledInput controls whether [Manager.HandleEvent] reports
+// unhandled events as consumed whenever the UI is visible and interactive.
 func (manager *Manager) SetConsumeUnhandledInput(consume bool) {
 	manager.mu.Lock()
 	manager.consumeUnhandled = consume
 	manager.mu.Unlock()
 }
 
+// SetGameNavigation enables or disables W/S and Up/Down arrow focus traversal.
 func (manager *Manager) SetGameNavigation(enabled bool) {
 	manager.mu.Lock()
 	manager.gameNavigation = enabled
@@ -49,11 +56,19 @@ func (manager *Manager) SetGameNavigation(enabled bool) {
 func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigation bool) bool {
 	switch event.Type {
 	case PointerMove:
+		if manager.handleDragMove(event) {
+			return true
+		}
 		manager.checkLongPressSlop(event)
+		manager.checkTouchTapSlop(event)
 		if event.PointerKind == PointerTouch && manager.captured != nil {
 			if interceptTouchAncestors(manager.captured, event) {
+				manager.resetTouchTap()
 				return true
 			}
+		}
+		if manager.maybeStartDrag(event) {
+			return true
 		}
 		target, blocked := manager.popupHit(event.X, event.Y)
 		manager.setHoveredFor(target, event.PointerKind)
@@ -62,17 +77,37 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		}
 		return dispatchEvent(target, event) || blocked
 	case PointerDown:
+		if manager.Dragging() {
+			if event.Button == MouseRight {
+				manager.CancelDrag()
+			}
+			return true
+		}
+		if event.Button == MouseLeft && manager.handleNotificationClick(event.X, event.Y) {
+			manager.resetTouchTap()
+			return true
+		}
 		if manager.captured != nil && event.Button != manager.capturedButton {
+			if event.Button == MouseRight {
+				manager.clearPendingDrag()
+			}
 			return dispatchEvent(manager.captured, event)
 		}
+		if event.PointerKind == PointerTouch && event.Button == MouseLeft {
+			manager.recordTouchTap(&event)
+		}
 		target, blocked := manager.popupHit(event.X, event.Y)
-		if top := manager.topInteractivePopup(); !blocked && top != nil && !top.modal && !ContainsComponent(top.content, target) {
+		if top := manager.topInteractivePopup(); top != nil && !top.modal &&
+			(!top.anchoredPopover || top.dismissOnOutsideClick) &&
+			!ContainsComponent(top.content, target) &&
+			!top.resolvedBounds.Contains(event.X, event.Y) {
 			manager.ClosePopup(top.id)
 			target, blocked = manager.popupHit(event.X, event.Y)
 		}
 		manager.setHoveredFor(target, event.PointerKind)
 		if target == nil {
 			manager.cancelLongPress()
+			manager.clearPendingDrag()
 			if blocked {
 				if modal := manager.topModal(); modal != nil && modal.dismissOnScrim {
 					manager.ClosePopup(modal.id)
@@ -84,6 +119,7 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		}
 		if event.PointerKind == PointerTouch {
 			if interceptTouchAncestors(target, event) {
+				manager.resetTouchTap()
 				return true
 			}
 		}
@@ -97,6 +133,11 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		manager.captured = target
 		manager.capturedButton = event.Button
 		target.UIState().pressed = event.Button == MouseLeft
+		if event.Button == MouseLeft {
+			manager.armPendingDrag(target, event)
+		} else {
+			manager.clearPendingDrag()
+		}
 		if event.PointerKind == PointerTouch {
 			manager.armLongPress(target, event)
 		} else {
@@ -105,6 +146,22 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		return dispatchEvent(target, event)
 	case PointerUp:
 		manager.cancelLongPress()
+		manager.clearPendingDrag()
+		if event.PointerKind == PointerTouch && event.Clicks == 0 {
+			manager.mu.Lock()
+			if manager.activeTouchClicks > 0 {
+				event.Clicks = manager.activeTouchClicks
+			}
+			manager.activeTouchClicks = 0
+			manager.mu.Unlock()
+		}
+		if manager.Dragging() {
+			if event.Button == MouseRight {
+				manager.CancelDrag()
+				return true
+			}
+			return manager.finishDragDrop(Vec2{X: event.X, Y: event.Y})
+		}
 		if manager.captured != nil && event.Button != manager.capturedButton {
 			return dispatchEvent(manager.captured, event)
 		}
@@ -127,6 +184,12 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 		return handled || blocked
 	case PointerCancel:
 		manager.cancelLongPress()
+		manager.clearPendingDrag()
+		manager.resetTouchTap()
+		if manager.Dragging() {
+			manager.CancelDrag()
+			return true
+		}
 		if event.PointerKind == PointerTouch {
 			manager.setHoveredFor(nil, PointerTouch)
 		}
@@ -156,6 +219,9 @@ func (manager *Manager) handleTreeEvent(root Component, event Event, gameNavigat
 	case TextInput, CompositionStart, CompositionUpdate, CompositionEnd:
 		return dispatchEvent(manager.focused, event)
 	case KeyDown, KeyUp:
+		if event.Type == KeyDown && (event.Key == KeyEscape || event.Key == KeyBack) && manager.Dragging() {
+			return manager.CancelDrag()
+		}
 		if event.Type == KeyDown && (event.Key == KeyEscape || event.Key == KeyBack) {
 			if client, ok := manager.textInputClient(); ok && client.TextInputComposing() && dispatchEvent(manager.focused, event) {
 				return true
@@ -328,326 +394,4 @@ func dispatchScroll(target Component, event Event) bool {
 		target = target.UIState().parent
 	}
 	return used
-}
-
-func (manager *Manager) setHovered(component Component) {
-	manager.setHoveredFor(component, PointerMouse)
-}
-
-func (manager *Manager) setHoveredFor(component Component, kind PointerKind) {
-	if kind == PointerTouch {
-		component = nil
-	}
-	if SameComponent(manager.hovered, component) {
-		return
-	}
-	if manager.hovered != nil {
-		manager.hovered.UIState().hovered = false
-	}
-	if manager.tooltipID != 0 {
-		manager.ClosePopup(manager.tooltipID)
-		manager.tooltipID = 0
-	}
-	manager.hovered = component
-	if component != nil {
-		component.UIState().hovered = true
-		if value := component.UIState().tooltip; value != "" && manager.topModal() == nil {
-			manager.tooltipID = manager.ShowTooltip(value, Rect{X: manager.pointer.X + 14, Y: manager.pointer.Y + 18})
-		}
-	}
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) armLongPress(target Component, event Event) {
-	manager.mu.Lock()
-	manager.longPressTarget = target
-	manager.longPressPos = Vec2{X: event.X, Y: event.Y}
-	manager.longPressID = event.PointerID
-	manager.longPressKind = event.PointerKind
-	manager.longPressDue = manager.Now().Add(longPressDuration)
-	wake := manager.wake
-	manager.mu.Unlock()
-	if wake != nil {
-		wake()
-	}
-}
-
-func (manager *Manager) cancelLongPress() {
-	manager.mu.Lock()
-	manager.longPressTarget = nil
-	manager.longPressDue = time.Time{}
-	manager.mu.Unlock()
-}
-
-func (manager *Manager) checkLongPressSlop(event Event) {
-	manager.mu.Lock()
-	if manager.longPressTarget == nil || event.PointerID != manager.longPressID {
-		manager.mu.Unlock()
-		return
-	}
-	dx := event.X - manager.longPressPos.X
-	dy := event.Y - manager.longPressPos.Y
-	if dx*dx+dy*dy > touchSlopDP*touchSlopDP {
-		manager.longPressTarget = nil
-		manager.longPressDue = time.Time{}
-	}
-	manager.mu.Unlock()
-}
-
-func (manager *Manager) fireLongPressIfDue(now time.Time) {
-	manager.mu.Lock()
-	if manager.longPressTarget == nil || manager.longPressDue.IsZero() || now.Before(manager.longPressDue) {
-		manager.mu.Unlock()
-		return
-	}
-	target := manager.longPressTarget
-	pos := manager.longPressPos
-	id := manager.longPressID
-	kind := manager.longPressKind
-	manager.longPressTarget = nil
-	manager.longPressDue = time.Time{}
-	unhandled := manager.unhandled
-	manager.mu.Unlock()
-
-	if manager.captured == nil || !SameComponent(manager.captured, target) {
-		return
-	}
-	evt := Event{
-		Type:        LongPress,
-		X:           pos.X,
-		Y:           pos.Y,
-		PointerKind: kind,
-		PointerID:   id,
-	}
-	handled := dispatchEvent(target, evt)
-	if !handled && unhandled != nil {
-		unhandled(evt)
-	}
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) scrollFocusedIntoView(component Component) {
-	if component == nil {
-		return
-	}
-	for ancestor := component.UIState().parent; ancestor != nil; ancestor = ancestor.UIState().parent {
-		if scroll, ok := ancestor.(Scrollable); ok {
-			scroll.ScrollIntoView(component)
-		} else if scroll, ok := ancestor.(interface{ ScrollIntoView(Component) bool }); ok {
-			scroll.ScrollIntoView(component)
-		}
-	}
-}
-
-// Focus assigns keyboard and text input focus to component (or clears focus if nil).
-func (manager *Manager) Focus(component Component) {
-	if manager == nil {
-		return
-	}
-	manager.SetFocus(component)
-}
-
-func (manager *Manager) SetFocus(component Component) {
-	if modal := manager.topModal(); modal != nil && component != nil && !ContainsComponent(modal.content, component) {
-		return
-	}
-	if SameComponent(manager.focused, component) {
-		if client, ok := manager.textInputClient(); ok {
-			client.ResetCaretBlink()
-			manager.SetCaretDue(manager.Now().Add(500 * time.Millisecond))
-		}
-		manager.InvalidatePaint()
-		return
-	}
-	_, wasText := manager.focused.(TextInputClient)
-	if manager.focused != nil {
-		manager.focused.UIState().focused = false
-		manager.focused.Handle(Event{Type: FocusLost})
-	}
-	manager.focused = component
-	if component != nil {
-		component.UIState().focused = true
-		manager.scrollFocusedIntoView(component)
-	}
-	manager.closeUnfocusedPopupsOutside(component)
-	manager.SetCaretDue(time.Time{})
-	client, isText := manager.textInputClient()
-	if isText {
-		client.ResetCaretBlink()
-		manager.SetCaretDue(manager.Now().Add(500 * time.Millisecond))
-	}
-	if wasText != isText {
-		manager.notifyTextInputFocus(isText)
-	}
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) focusNext(root Component, direction int) bool {
-	var stackComponents [32]Component
-	components := stackComponents[:0]
-	CollectFocusable(root, &components)
-	if len(components) == 0 {
-		return false
-	}
-	index := -1
-	for candidateIndex, candidate := range components {
-		if SameComponent(candidate, manager.focused) {
-			index = candidateIndex
-			break
-		}
-	}
-	if direction < 0 {
-		if index < 0 {
-			index = 0
-		}
-		index = (index - 1 + len(components)) % len(components)
-	} else {
-		index = (index + 1) % len(components)
-	}
-	manager.SetFocus(components[index])
-	return true
-}
-
-func SameComponent(left, right Component) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return left.UIState() == right.UIState()
-}
-
-func CollectFocusable(component Component, result *[]Component) {
-	if component == nil {
-		return
-	}
-	state := component.UIState()
-	if !state.Visible() || !state.Enabled() {
-		return
-	}
-	if state.Focusable() {
-		*result = append(*result, component)
-	}
-	for _, child := range state.children {
-		CollectFocusable(child, result)
-	}
-}
-
-func (manager *Manager) clearInteractionLocked() Component {
-	blurred := manager.focused
-	if manager.focused != nil {
-		manager.focused.UIState().focused = false
-	}
-	if manager.hovered != nil {
-		manager.hovered.UIState().hovered = false
-	}
-	if manager.captured != nil {
-		manager.captured.UIState().pressed = false
-	}
-	manager.focused = nil
-	manager.hovered = nil
-	manager.captured = nil
-	manager.caretDue = time.Time{}
-	manager.longPressTarget = nil
-	manager.longPressDue = time.Time{}
-	return blurred
-}
-
-func (manager *Manager) ClearInteraction() {
-	manager.mu.Lock()
-	blurred := manager.clearInteractionLocked()
-	manager.mu.Unlock()
-	manager.finishClearInteraction(blurred)
-}
-
-func stateInSubtree(root *State, component Component) bool {
-	if root == nil || component == nil {
-		return false
-	}
-	for state := component.UIState(); state != nil; {
-		if state == root {
-			return true
-		}
-		if state.parent == nil {
-			break
-		}
-		state = state.parent.UIState()
-	}
-	return false
-}
-
-func (manager *Manager) ClearSubtreeInteraction(root *State) {
-	if stateInSubtree(root, manager.focused) {
-		manager.SetFocus(nil)
-	}
-	if stateInSubtree(root, manager.hovered) {
-		manager.setHovered(nil)
-	}
-	if stateInSubtree(root, manager.captured) {
-		manager.captured.UIState().pressed = false
-		manager.captured = nil
-	}
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) TextInputFocused() bool {
-	_, ok := manager.textInputClient()
-	return ok
-}
-
-func (manager *Manager) FocusedCaretRect() (Rect, bool) {
-	client, ok := manager.textInputClient()
-	if !ok {
-		return Rect{}, false
-	}
-	return client.CaretRect(), true
-}
-
-func (manager *Manager) HoveredTextInput() bool {
-	_, ok := manager.hovered.(TextInputClient)
-	return ok
-}
-
-// TouchInterceptor is optionally implemented by scrollable containers that
-// observe touch streams over descendants and may claim pointer capture once
-// movement exceeds touch slop along an active scroll axis.
-type TouchInterceptor interface {
-	InterceptTouch(event Event) bool
-}
-
-func interceptTouchAncestors(target Component, event Event) bool {
-	if target == nil {
-		return false
-	}
-	for ancestor := target.UIState().parent; ancestor != nil; ancestor = ancestor.UIState().parent {
-		if !ancestor.UIState().Enabled() {
-			continue
-		}
-		if interceptor, ok := ancestor.(TouchInterceptor); ok {
-			if interceptor.InterceptTouch(event) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (manager *Manager) CancelPointerCapture() {
-	manager.cancelLongPress()
-	if manager.captured != nil {
-		manager.captured.UIState().pressed = false
-		manager.captured = nil
-		manager.InvalidatePaint()
-	}
-}
-
-// CapturePointer transfers pointer capture to component, releasing any
-// previously captured component via CancelPointerCapture first.
-func (manager *Manager) CapturePointer(component Component, button MouseButton) {
-	manager.CancelPointerCapture()
-	if component == nil {
-		return
-	}
-	manager.captured = component
-	manager.capturedButton = button
-	component.UIState().pressed = button == MouseLeft
-	manager.InvalidatePaint()
 }

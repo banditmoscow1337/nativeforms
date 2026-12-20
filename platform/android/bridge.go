@@ -341,7 +341,7 @@ func (b *Bridge) OnTouch(action, pointerID int32, x, y float32) {
 	switch action {
 	case ActionDown:
 		a.manager.HandleEvent(ui.Event{Type: ui.PointerMove, PointerKind: ui.PointerTouch, PointerID: pointerID, X: lx, Y: ly})
-		a.manager.HandleEvent(ui.Event{Type: ui.PointerDown, Button: ui.MouseLeft, PointerKind: ui.PointerTouch, PointerID: pointerID, X: lx, Y: ly, Clicks: 1})
+		a.manager.HandleEvent(ui.Event{Type: ui.PointerDown, Button: ui.MouseLeft, PointerKind: ui.PointerTouch, PointerID: pointerID, X: lx, Y: ly})
 	case ActionMove:
 		a.manager.HandleEvent(ui.Event{Type: ui.PointerMove, PointerKind: ui.PointerTouch, PointerID: pointerID, X: lx, Y: ly})
 	case ActionUp:
@@ -417,4 +417,38 @@ func (b *Bridge) OnFileDialogResult(requestID int32, path, errMsg string) {
 		err = errors.New(errMsg)
 	}
 	ch <- fileDialogResult{path: path, err: err}
+}
+
+// OnDeepLink delivers an incoming Android deep-link URI (for example from
+// Activity.onCreate or Activity.onNewIntent) to [Options.OnDeepLink].
+func (b *Bridge) OnDeepLink(uri string) {
+	if b == nil || b.app == nil || b.app.closed.Load() || uri == "" {
+		return
+	}
+	a := b.app
+	if a.options.OnDeepLink != nil {
+		a.options.OnDeepLink(uri)
+		a.requestFrame()
+	}
+}
+
+// OnLifecycle delivers an Android Activity lifecycle or timezone transition
+// matching [LifecycleResumed], [LifecyclePaused], or [LifecycleTimeZoneChanged].
+func (b *Bridge) OnLifecycle(state int32) {
+	if b == nil || b.app == nil || b.app.closed.Load() {
+		return
+	}
+	s := LifecycleState(state)
+	switch s {
+	case LifecycleResumed, LifecyclePaused, LifecycleTimeZoneChanged:
+	default:
+		return
+	}
+	a := b.app
+	if a.options.OnLifecycle != nil {
+		a.options.OnLifecycle(s)
+	}
+	if s == LifecycleResumed || s == LifecycleTimeZoneChanged {
+		a.requestFrame()
+	}
 }

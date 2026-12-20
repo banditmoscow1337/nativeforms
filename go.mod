@@ -2,7 +2,10 @@ module github.com/banditmoscow1337/nativeforms
 
 go 1.26.0
 
-require github.com/ebitengine/purego v0.11.3
+require (
+	github.com/banditmoscow1337/minivk v1.4.0
+	github.com/ebitengine/purego v0.11.3
+)
 
 require (
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca // indirect

@@ -1,10 +1,3 @@
-// Package desktop selects the native window adapter for the current OS.
-// Applications can keep one main package for Windows, macOS and Linux.
-//
-// On macOS, importing this package calls runtime.LockOSThread in init so the
-// main goroutine remains pinned to the startup OS thread required by AppKit.
-// Background goroutines must schedule UI mutations via [App.Post] or
-// [github.com/banditmoscow1337/nativeforms/core.Manager.Post].
 package desktop
 
 import (
@@ -27,6 +20,8 @@ type Window interface {
 	Minimize()
 	Maximize()
 	SetSize(width, height int) error
+	SetPosition(x, y int)
+	SetMinSize(width, height int)
 	SetFrameless(frameless bool)
 	Frameless() bool
 	SetWindowControls(visible bool)
@@ -39,15 +34,22 @@ type TrayOptions = platform.TrayOptions
 
 // Options configures a new desktop [Window] created via [New] or [App.NewWindow].
 type Options struct {
-	Title              string
-	Width, Height      int  // Logical client dimensions; zero uses 800x600.
-	Frameless          bool // Disables standard OS window decorations (titlebar and borders).
-	HideWindowControls bool // Hides standard window control buttons (close/minimize/zoom).
-	OnReady            func(Window)
-	OnFilesDropped     func([]string)
+	Title               string
+	Width, Height       int  // Logical client dimensions; zero uses 800x600.
+	X, Y                int  // Optional top-left screen position in logical points.
+	HasPosition         bool // Forces positioning at (X, Y) even when both are 0.
+	MinWidth, MinHeight int  // Optional minimum logical client size.
+	Frameless           bool // Disables standard OS window decorations (titlebar and borders).
+	HideWindowControls  bool // Hides standard window control buttons (close/minimize/zoom).
+	Floating            bool // Places the window above normal application windows.
+	PopoverWindow       bool // Floating, transient window across all Spaces (hidden from Mission Control).
+	OnReady             func(Window)
+	OnFilesDropped      func([]string)
 	// OnCloseRequest runs on the UI goroutine when the user asks to close the
 	// window. A programmatic Close bypasses this policy.
 	OnCloseRequest func(Window) platform.CloseAction
+	// OnFocusChanged runs on the UI goroutine when the window gains or loses key focus.
+	OnFocusChanged func(focused bool)
 	Backend        string      // Linux: "", "x11" or "wayland"; empty selects the session.
 	Graphics       render.Kind // "auto", "software", or "hardware" (when installed).
 	Scale          float32     // Initial UI/DPI scale factor (1.0 = 100%, 1.5 = 150%, etc.); zero keeps Manager.DisplayScale().
@@ -66,11 +68,16 @@ type appDriver interface {
 	Add(Window) error
 	SetTray(TrayOptions) error
 	RemoveTray()
+	TrayAnchor() (ui.Rect, bool)
+	SetTrayTitle(title string)
 }
 
 // NewApp creates a desktop [App] backed by the current OS windowing driver.
 func NewApp() *App { return &App{driver: newAppDriver()} }
 
+// NewWindow creates a desktop [Window] for manager and registers it with a.
+// It must be called on the UI goroutine before [App.Run] or from a callback
+// posted via [App.Post].
 func (a *App) NewWindow(manager *ui.Manager, options Options) (Window, error) {
 	if a == nil || a.driver == nil {
 		return nil, fmt.Errorf("desktop: nil app")
@@ -101,6 +108,22 @@ func (a *App) RemoveTray() {
 	}
 }
 
+// TrayAnchor returns the screen rectangle of the system tray / menu bar item
+// in top-left screen coordinates when available.
+func (a *App) TrayAnchor() (ui.Rect, bool) {
+	if a == nil || a.driver == nil {
+		return ui.Rect{}, false
+	}
+	return a.driver.TrayAnchor()
+}
+
+// SetTrayTitle updates the tray / menu bar item's title without recreating its menu.
+func (a *App) SetTrayTitle(title string) {
+	if a != nil && a.driver != nil {
+		a.driver.SetTrayTitle(title)
+	}
+}
+
 // Run must be called from the main UI goroutine (the main OS thread on macOS).
 func (a *App) Run() error {
 	if a == nil || a.driver == nil {
@@ -121,6 +144,11 @@ func (a *App) Quit() {
 	if a != nil && a.driver != nil {
 		a.driver.Quit()
 	}
+}
+
+// OpenExternal opens a local file path or URL in the default system application.
+func OpenExternal(pathOrURL string) error {
+	return openExternal(pathOrURL)
 }
 
 // New creates a window for the current platform. Run it on the UI goroutine;

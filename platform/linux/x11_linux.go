@@ -14,6 +14,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/render"
 )
 
+// X11Options configures a native X11 [X11Window] created by [NewX11].
 type X11Options struct {
 	Title              string
 	Width, Height      int
@@ -26,6 +27,8 @@ type X11Options struct {
 	Graphics           render.Kind
 }
 
+// X11Window hosts a [github.com/banditmoscow1337/nativeforms/core.Manager]
+// over the X11 wire protocol with optional MIT-SHM presentation.
 type X11Window struct {
 	manager                                                       *ui.Manager
 	app                                                           *App
@@ -84,6 +87,8 @@ type X11Window struct {
 	have                                                          int
 }
 
+// NewX11 creates an [X11Window] bound to manager without connecting to the X
+// server until added to an [App] or started with [X11Window.Run].
 func NewX11(manager *ui.Manager, options X11Options) *X11Window {
 	return &X11Window{manager: manager, options: options}
 }
@@ -113,6 +118,7 @@ func (w *X11Window) applyMotifHints() {
 	_ = w.send(prop)
 }
 
+// SetFrameless toggles borderless mode on w via _MOTIF_WM_HINTS.
 func (w *X11Window) SetFrameless(frameless bool) {
 	if w == nil {
 		return
@@ -126,6 +132,7 @@ func (w *X11Window) SetFrameless(frameless bool) {
 	}
 }
 
+// Frameless reports whether w is configured without window manager decorations.
 func (w *X11Window) Frameless() bool {
 	if w == nil {
 		return false
@@ -133,6 +140,7 @@ func (w *X11Window) Frameless() bool {
 	return w.options.Frameless
 }
 
+// SetWindowControls shows or hides standard X11 titlebar buttons via _MOTIF_WM_HINTS.
 func (w *X11Window) SetWindowControls(visible bool) {
 	if w == nil {
 		return
@@ -146,6 +154,7 @@ func (w *X11Window) SetWindowControls(visible bool) {
 	}
 }
 
+// WindowControlsVisible reports whether standard titlebar buttons are visible.
 func (w *X11Window) WindowControlsVisible() bool {
 	if w == nil {
 		return false
@@ -153,6 +162,7 @@ func (w *X11Window) WindowControlsVisible() bool {
 	return !w.options.HideWindowControls && !w.options.Frameless
 }
 
+// Minimize hides/unmaps w on the X11 server.
 func (w *X11Window) Minimize() {
 	if w == nil || w.app == nil {
 		return
@@ -164,6 +174,7 @@ func (w *X11Window) Minimize() {
 	})
 }
 
+// Maximize triggers a layout invalidation on w.
 func (w *X11Window) Maximize() {
 	if w == nil || w.app == nil {
 		return
@@ -203,6 +214,29 @@ func (w *X11Window) SetSize(width, height int) error {
 	return nil
 }
 
+// SetPosition requests moving the window to (x, y) in screen coordinates.
+func (w *X11Window) SetPosition(x, y int) {
+	if w == nil || w.app == nil {
+		return
+	}
+	w.app.Post(func() {
+		if w.conn == nil || w.id == 0 {
+			return
+		}
+		request := make([]byte, 20) // ConfigureWindow: x and y value-list entries.
+		request[0] = 12
+		le.PutUint32(request[4:], w.id)
+		le.PutUint16(request[8:], 1<<0|1<<1)
+		le.PutUint32(request[12:], uint32(int32(x)))
+		le.PutUint32(request[16:], uint32(int32(y)))
+		_ = w.send(request)
+	})
+}
+
+// SetMinSize stores minimum logical client dimensions (no-op on X11 WM hints for now).
+func (w *X11Window) SetMinSize(_, _ int) {}
+
+// Capabilities reports the live desktop features supported by w's X11 session.
 func (w *X11Window) Capabilities() platform.Capabilities {
 	c := X11Capabilities()
 	c.FileDialog = w.portal
@@ -210,6 +244,8 @@ func (w *X11Window) Capabilities() platform.Capabilities {
 	return c
 }
 
+// Close programmatically marks w for shutdown and wakes its [App] loop, bypassing
+// OnCloseRequest. It is safe to call from any goroutine.
 func (w *X11Window) Close() {
 	if w == nil {
 		return
@@ -220,7 +256,10 @@ func (w *X11Window) Close() {
 	}
 }
 
+// Show maps w on the X11 display and invalidates paint.
 func (w *X11Window) Show() { w.setVisible(true) }
+
+// Hide unmaps w on the X11 display and clears active interaction.
 func (w *X11Window) Hide() { w.setVisible(false) }
 func (w *X11Window) setVisible(visible bool) {
 	if w == nil {

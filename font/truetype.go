@@ -5,6 +5,8 @@ import (
 	"fmt"
 )
 
+// TrueTypeFace holds parsed TrueType outline, metric, cmap, and kerning
+// tables for rasterization and layout.
 type TrueTypeFace struct {
 	tables     map[string][]byte
 	head, hhea []byte
@@ -36,6 +38,8 @@ func (f *TrueTypeFace) table(name string, cached []byte) []byte {
 	return nil
 }
 
+// ParseTrueType parses a TrueType font or TrueType Collection (TTC) into a
+// [TrueTypeFace], copying required tables into a compact slab.
 func ParseTrueType(data []byte) (*TrueTypeFace, error) {
 	return parseTrueType(data, true)
 }

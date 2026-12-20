@@ -7,9 +7,25 @@ import (
 	"github.com/banditmoscow1337/nativeforms/font"
 )
 
+// NotificationPosition selects whether a toast or snackbar is anchored at the
+// top or bottom edge of the viewport.
+type NotificationPosition uint8
+
+// Viewport edge positions for [Manager.Notify] and [Manager.ShowMessage].
+const (
+	NotificationTop NotificationPosition = iota
+	NotificationBottom
+)
+
 type notification struct {
-	text     string
-	deadline time.Time
+	id          uint64
+	text        string
+	deadline    time.Time
+	ActionLabel string
+	OnAction    func()
+	Position    NotificationPosition
+	rect        Rect
+	actionRect  Rect
 }
 
 // SmoothScroller is optionally implemented by scrollable widgets that animate
@@ -84,6 +100,11 @@ type Manager struct {
 	longPressID          int32
 	longPressKind        PointerKind
 	longPressDue         time.Time
+	lastTouchDownTime    time.Time
+	lastTouchDownPos     Vec2
+	lastTouchClicks      int
+	activeTouchClicks    int
+	drag                 dragState
 	safeAreaInsets       Insets
 	imeInsets            Insets
 	textInputFocusChange func(focused bool)
@@ -97,6 +118,7 @@ type Manager struct {
 
 	notificationMu sync.Mutex
 	notifications  []notification
+	nextNotifID    uint64
 
 	frame        Frame
 	prevCmdCount int
@@ -134,7 +156,7 @@ func (manager *Manager) Close() {
 	for manager.CloseTopPopup() {
 	}
 	manager.mu.Lock()
-	_ = manager.clearInteractionLocked()
+	_, dragClean := manager.clearInteractionLocked()
 	oldRoot := manager.root
 	manager.root = nil
 	manager.wake = nil
@@ -145,6 +167,7 @@ func (manager *Manager) Close() {
 	manager.lang = nil
 	clear(manager.shortcuts)
 	manager.mu.Unlock()
+	manager.finishCancelDrag(dragClean, false)
 
 	manager.ClearNotifications()
 	manager.postMu.Lock()
@@ -160,6 +183,7 @@ func (manager *Manager) Close() {
 	manager.prevCmdCount = 0
 }
 
+// Now returns the current time from the manager's configured clock.
 func (manager *Manager) Now() time.Time {
 	if manager.clock != nil {
 		return manager.clock()
@@ -185,11 +209,13 @@ func estimateTreeCommands(component Component) int {
 	return count
 }
 
+// SetRoot replaces the root [Component], closing open popups, clearing
+// interaction state, binding and theming the new tree, and invalidating layout.
 func (manager *Manager) SetRoot(root Component) {
 	for manager.CloseTopPopup() {
 	}
 	manager.mu.Lock()
-	blurred := manager.clearInteractionLocked()
+	blurred, dragClean := manager.clearInteractionLocked()
 	if manager.root != nil && !SameComponent(manager.root, root) {
 		BindTree(manager.root, nil, nil)
 	}
@@ -204,6 +230,7 @@ func (manager *Manager) SetRoot(root Component) {
 	_, wasText := blurred.(TextInputClient)
 	onTextFocus := manager.textInputFocusChange
 	manager.mu.Unlock()
+	manager.finishCancelDrag(dragClean, true)
 	if lm != nil && root != nil {
 		applyLocale(root, lm)
 	}
@@ -266,23 +293,31 @@ func (manager *Manager) SetHovered(c Component) { manager.hovered = c }
 func (manager *Manager) SetClock(fn func() time.Time) { manager.clock = fn }
 
 // NotificationCount returns the number of active notifications.
-func (manager *Manager) NotificationCount() int { return len(manager.notifications) }
+func (manager *Manager) NotificationCount() int {
+	manager.notificationMu.Lock()
+	defer manager.notificationMu.Unlock()
+	return len(manager.notifications)
+}
 
 // NotificationText returns the text of the i-th active notification.
 func (manager *Manager) NotificationText(index int) string {
+	manager.notificationMu.Lock()
+	defer manager.notificationMu.Unlock()
 	if index < 0 || index >= len(manager.notifications) {
 		return ""
 	}
 	return manager.notifications[index].text
 }
 
+// Root returns the currently mounted root [Component], or nil if none is set.
 func (manager *Manager) Root() Component {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.root
 }
 
-func (manager *Manager) finishClearInteraction(blurred Component) {
+func (manager *Manager) finishClearInteraction(blurred Component, dragClean dragCleanup) {
+	manager.finishCancelDrag(dragClean, true)
 	if blurred != nil {
 		blurred.Handle(Event{Type: FocusLost})
 		manager.closeUnfocusedPopupsOutside(nil)
@@ -297,51 +332,64 @@ func (manager *Manager) updateActiveFlag(field *bool, value bool) {
 	manager.mu.Lock()
 	*field = value
 	var blurred Component
+	var dragClean dragCleanup
 	if !value {
-		blurred = manager.clearInteractionLocked()
+		blurred, dragClean = manager.clearInteractionLocked()
 	}
 	manager.mu.Unlock()
-	manager.finishClearInteraction(blurred)
+	manager.finishClearInteraction(blurred, dragClean)
 }
 
+// SetVisible toggles rendering visibility of the UI tree, clearing active
+// interaction when hidden and invalidating paint.
 func (manager *Manager) SetVisible(visible bool) {
 	manager.updateActiveFlag(&manager.visible, visible)
 }
 
+// Visible reports whether the UI tree is currently visible.
 func (manager *Manager) Visible() bool {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.visible
 }
 
+// SetInteractive toggles whether the UI accepts pointer and keyboard input,
+// clearing active interaction when disabled.
 func (manager *Manager) SetInteractive(interactive bool) {
 	manager.updateActiveFlag(&manager.interactive, interactive)
 }
 
+// Interactive reports whether the UI currently accepts input events.
 func (manager *Manager) Interactive() bool {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.interactive
 }
 
+// WantsCursor reports whether the UI is visible, interactive, and has a root.
 func (manager *Manager) WantsCursor() bool {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.visible && manager.interactive && manager.root != nil
 }
 
+// SetUnhandledEventHandler installs a fallback callback invoked for events
+// not consumed by any component or popup.
 func (manager *Manager) SetUnhandledEventHandler(handler func(Event) bool) {
 	manager.mu.Lock()
 	manager.unhandled = handler
 	manager.mu.Unlock()
 }
 
+// UnhandledEventHandler returns the fallback unhandled-event callback, if any.
 func (manager *Manager) UnhandledEventHandler() func(Event) bool {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.unhandled
 }
 
+// SetTheme applies theme to the root tree, open popups, and any active drag
+// preview, invalidating layout or paint as needed.
 func (manager *Manager) SetTheme(theme Theme) {
 	manager.mu.Lock()
 	prev := manager.theme
@@ -349,6 +397,9 @@ func (manager *Manager) SetTheme(theme Theme) {
 	ApplyTheme(manager.root, theme)
 	for _, popup := range manager.popups {
 		ApplyTheme(popup.content, theme)
+	}
+	if manager.drag.active && manager.drag.payload != nil && manager.drag.payload.Preview != nil {
+		ApplyTheme(manager.drag.payload.Preview, theme)
 	}
 	lm := manager.lang
 	manager.mu.Unlock()
@@ -363,12 +414,15 @@ func (manager *Manager) SetTheme(theme Theme) {
 	}
 }
 
+// Theme returns the manager's active [Theme].
 func (manager *Manager) Theme() Theme {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
 	return manager.theme
 }
 
+// SetFontContext replaces the [font.Context] used for text measurement and
+// rendering, refreshing locale layout or invalidating layout.
 func (manager *Manager) SetFontContext(ctx *font.Context) {
 	manager.mu.Lock()
 	manager.fonts = ctx
@@ -381,6 +435,7 @@ func (manager *Manager) SetFontContext(ctx *font.Context) {
 	}
 }
 
+// FontContext returns the manager's active [font.Context], or nil if unset.
 func (manager *Manager) FontContext() *font.Context {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
@@ -407,6 +462,7 @@ func (manager *Manager) SetDisplayScale(scale float32) {
 	}
 }
 
+// DisplayScale returns the configured logical UI scale factor (default 1.0).
 func (manager *Manager) DisplayScale() float32 {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
@@ -431,6 +487,7 @@ func (manager *Manager) SetBackingScale(scale float32) {
 	}
 }
 
+// BackingScale returns the OS monitor pixel-per-point backing scale (default 1.0).
 func (manager *Manager) BackingScale() float32 {
 	manager.mu.RLock()
 	defer manager.mu.RUnlock()
@@ -459,6 +516,7 @@ func (manager *Manager) EffectiveScale() float32 {
 	return manager.effectiveScaleLocked()
 }
 
+// SetCaretDue schedules the next caret-blink repaint deadline.
 func (manager *Manager) SetCaretDue(due time.Time) {
 	manager.mu.Lock()
 	manager.caretDue = due
@@ -472,6 +530,7 @@ func (manager *Manager) caretDueTime() time.Time {
 	return due
 }
 
+// ClipboardHandlers returns the installed clipboard read and write callbacks.
 func (manager *Manager) ClipboardHandlers() (func() (string, error), func(string) error) {
 	manager.mu.RLock()
 	read, write := manager.clipboardRead, manager.clipboardWrite

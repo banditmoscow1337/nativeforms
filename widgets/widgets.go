@@ -106,14 +106,17 @@ type Label struct {
 	Align          core.TextAlign
 	Wrap           bool
 	Ellipsis       bool
+	MaxLines       int
 
-	cachedIn     string
-	cachedOut    string
-	cachedSize   core.Vec2
-	cachedAvailW float32
-	cachedSpec   font.Spec
-	cachedGen    uint64
-	cachedMode   uint8
+	cachedIn       string
+	cachedOut      string
+	cachedSize     core.Vec2
+	cachedAvailW   float32
+	cachedSpec     font.Spec
+	cachedGen      uint64
+	cachedMaxLines int
+	cachedEllipsis bool
+	cachedMode     uint8
 }
 
 // NewLabel creates a [Label] displaying text.
@@ -123,15 +126,17 @@ func NewLabel(text string) *Label {
 	return label
 }
 
+// EstimateCommandCount estimates the paint command count for the label.
 func (label *Label) EstimateCommandCount() (int, bool) { return 2 + len(label.Text), true }
 
+// SetText updates the displayed text and invalidates paint or layout as needed.
 func (label *Label) SetText(text string) {
 	if label.Text == text {
 		return
 	}
 	oldText := label.Text
 	label.Text = text
-	if !label.AutoSize() && !label.Wrap && !label.Bounds().Empty() &&
+	if !label.AutoSize() && !label.Wrap && label.MaxLines <= 0 && !label.Bounds().Empty() &&
 		!strings.Contains(oldText, "\n") && !strings.Contains(text, "\n") {
 		if label.Flex() > 0 || (label.PreferredSize().X > 0 && label.PreferredSize().Y > 0) {
 			label.InvalidatePaint()
@@ -145,6 +150,7 @@ func (label *Label) SetText(text string) {
 	label.InvalidateLayout()
 }
 
+// SetWrap enables or disables line wrapping and invalidates layout.
 func (label *Label) SetWrap(wrap bool) {
 	if label.Wrap == wrap {
 		return
@@ -154,6 +160,7 @@ func (label *Label) SetWrap(wrap bool) {
 	label.InvalidateLayout()
 }
 
+// SetEllipsis enables or disables trailing ellipsis truncation and invalidates layout.
 func (label *Label) SetEllipsis(ellipsis bool) {
 	if label.Ellipsis == ellipsis {
 		return
@@ -163,6 +170,20 @@ func (label *Label) SetEllipsis(ellipsis bool) {
 	label.InvalidateLayout()
 }
 
+// SetMaxLines sets the maximum line count (clamped to 0 for unlimited) and invalidates layout.
+func (label *Label) SetMaxLines(maxLines int) {
+	if maxLines < 0 {
+		maxLines = 0
+	}
+	if label.MaxLines == maxLines {
+		return
+	}
+	label.MaxLines = maxLines
+	label.cachedMode = 0
+	label.InvalidateLayout()
+}
+
+// SetAlign sets the horizontal text alignment and invalidates paint.
 func (label *Label) SetAlign(align core.TextAlign) {
 	if label.Align == align {
 		return
@@ -171,6 +192,7 @@ func (label *Label) SetAlign(align core.TextAlign) {
 	label.InvalidatePaint()
 }
 
+// SetFont updates the [font.Spec] and invalidates layout.
 func (label *Label) SetFont(spec font.Spec) {
 	if label.Font == spec {
 		return
@@ -180,6 +202,7 @@ func (label *Label) SetFont(spec font.Spec) {
 	label.InvalidateLayout()
 }
 
+// SetFontSize sets the explicit font size in logical pixels and invalidates layout.
 func (label *Label) SetFontSize(size float32) {
 	if label.FontSize == size {
 		return
@@ -189,6 +212,7 @@ func (label *Label) SetFontSize(size float32) {
 	label.InvalidateLayout()
 }
 
+// SetColor sets an explicit text color, clearing [Label.ColorRole], and invalidates paint.
 func (label *Label) SetColor(color core.Color) {
 	if label.Color == color && label.ColorRole == core.ThemeRoleNone {
 		return
@@ -198,6 +222,7 @@ func (label *Label) SetColor(color core.Color) {
 	label.InvalidatePaint()
 }
 
+// SetColorRole binds the text color to a [core.ThemeColorRole] and invalidates paint.
 func (label *Label) SetColorRole(role core.ThemeColorRole) {
 	label.ColorRole = role
 	if c, ok := label.Theme().ColorForRole(role); ok {
@@ -206,6 +231,7 @@ func (label *Label) SetColorRole(role core.ThemeColorRole) {
 	label.InvalidatePaint()
 }
 
+// SetBackground sets an explicit background color, clearing [Label.BackgroundRole], and invalidates paint.
 func (label *Label) SetBackground(color core.Color) {
 	if label.Background == color && label.BackgroundRole == core.ThemeRoleNone {
 		return
@@ -215,6 +241,7 @@ func (label *Label) SetBackground(color core.Color) {
 	label.InvalidatePaint()
 }
 
+// SetBackgroundRole binds the background color to a [core.ThemeColorRole] and invalidates paint.
 func (label *Label) SetBackgroundRole(role core.ThemeColorRole) {
 	label.BackgroundRole = role
 	if c, ok := label.Theme().ColorForRole(role); ok {
@@ -223,6 +250,7 @@ func (label *Label) SetBackgroundRole(role core.ThemeColorRole) {
 	label.InvalidatePaint()
 }
 
+// SetBorder sets an explicit border color, clearing [Label.BorderRole], and invalidates paint.
 func (label *Label) SetBorder(color core.Color) {
 	if label.Border == color && label.BorderRole == core.ThemeRoleNone {
 		return
@@ -232,6 +260,7 @@ func (label *Label) SetBorder(color core.Color) {
 	label.InvalidatePaint()
 }
 
+// SetBorderRole binds the border color to a [core.ThemeColorRole] and invalidates paint.
 func (label *Label) SetBorderRole(role core.ThemeColorRole) {
 	label.BorderRole = role
 	if c, ok := label.Theme().ColorForRole(role); ok {
@@ -240,6 +269,7 @@ func (label *Label) SetBorderRole(role core.ThemeColorRole) {
 	label.InvalidatePaint()
 }
 
+// SetPadding sets the inner padding insets and invalidates layout.
 func (label *Label) SetPadding(padding core.Insets) {
 	if label.Padding == padding {
 		return
@@ -259,7 +289,8 @@ func (label *Label) shapeTextCached(text string, availW float32, spec font.Spec,
 	eff := label.EffectiveFontSpec(spec)
 	gen := label.FontContext().LayoutGeneration()
 	if label.cachedMode == mode && label.cachedIn == text && label.cachedAvailW == availW &&
-		label.cachedSpec == eff && label.cachedGen == gen {
+		label.cachedSpec == eff && label.cachedGen == gen &&
+		label.cachedMaxLines == label.MaxLines && label.cachedEllipsis == label.Ellipsis {
 		if needSize && label.cachedSize == (core.Vec2{}) && label.cachedOut != "" {
 			label.cachedSize = label.MeasureText(label.cachedOut, spec)
 		}
@@ -271,6 +302,8 @@ func (label *Label) shapeTextCached(text string, availW float32, spec font.Spec,
 		out = label.WrapText(text, availW, spec)
 	case 3: // ellipsis
 		out = label.EllipsizeText(text, availW, spec)
+	case 4: // maxLines (with optional wrap + ellipsis)
+		out = label.TruncateLines(text, availW, label.MaxLines, label.Ellipsis, spec)
 	}
 	var sz core.Vec2
 	if needSize {
@@ -282,17 +315,24 @@ func (label *Label) shapeTextCached(text string, availW float32, spec font.Spec,
 	label.cachedAvailW = availW
 	label.cachedSpec = eff
 	label.cachedGen = gen
+	label.cachedMaxLines = label.MaxLines
+	label.cachedEllipsis = label.Ellipsis
 	label.cachedSize = sz
 	return out, sz
 }
 
+// MeasureTextSize returns the intrinsic text size including padding; implements [core.TextSizeMeasurer].
 func (label *Label) MeasureTextSize() core.Vec2 {
 	spec := label.fontSpec()
 	text := label.currentText()
 	mode := uint8(1)
 	availW := float32(0)
-	if label.Wrap && label.MaximumSize().X > 0 {
+	if label.MaximumSize().X > 0 && (label.Wrap || label.MaxLines > 0) {
 		availW = core.MaxFloat32(0, label.MaximumSize().X-label.Padding.Left-label.Padding.Right)
+	}
+	if label.MaxLines > 0 {
+		mode = 4
+	} else if label.Wrap && availW > 0 {
 		mode = 2
 	}
 	_, size := label.shapeTextCached(text, availW, spec, mode, true)
@@ -301,12 +341,18 @@ func (label *Label) MeasureTextSize() core.Vec2 {
 	return size
 }
 
+// Measure computes the label size under constraints; implements [core.Component].
 func (label *Label) Measure(constraints core.Constraints) core.Vec2 {
 	spec := label.fontSpec()
 	text := label.currentText()
 	availW := core.MaxFloat32(0, constraints.Max.X-label.Padding.Left-label.Padding.Right)
 	mode := uint8(1)
-	if label.Wrap && constraints.HasMaxX() {
+	if label.MaxLines > 0 {
+		mode = 4
+		if !constraints.HasMaxX() {
+			availW = 0
+		}
+	} else if label.Wrap && constraints.HasMaxX() {
 		mode = 2
 	} else if label.Ellipsis && !label.Wrap && constraints.HasMaxX() && !label.AutoSize() {
 		mode = 3
@@ -323,6 +369,7 @@ func (label *Label) fontSpec() font.Spec {
 	return resolveFontSpec(label.Font, label.FontSize, label.Theme().FontSize)
 }
 
+// Baseline returns the distance from the top edge to the first text baseline.
 func (label *Label) Baseline() float32 {
 	if fonts := label.FontContext(); fonts != nil {
 		return fonts.LayoutShared("", label.EffectiveFontSpec(label.fontSpec())).Ascent + label.Padding.Top
@@ -330,6 +377,7 @@ func (label *Label) Baseline() float32 {
 	return label.fontSpec().Size*0.85 + label.Padding.Top
 }
 
+// Paint draws the label background, border, and shaped text; implements [core.Component].
 func (label *Label) Paint(canvas *core.Canvas) {
 	if label.Bounds().Empty() {
 		return
@@ -373,7 +421,9 @@ func (label *Label) Paint(canvas *core.Canvas) {
 		color = canvas.Theme().Disabled
 	}
 	text := label.currentText()
-	if label.Wrap {
+	if label.MaxLines > 0 {
+		text, _ = label.shapeTextCached(text, inner.W, spec, 4, false)
+	} else if label.Wrap {
 		text, _ = label.shapeTextCached(text, inner.W, spec, 2, false)
 	} else if label.Ellipsis {
 		text, _ = label.shapeTextCached(text, inner.W, spec, 3, false)
@@ -381,6 +431,7 @@ func (label *Label) Paint(canvas *core.Canvas) {
 	canvas.TextStyled(text, inner, spec, label.Align, color)
 }
 
+// ApplyTheme updates role-bound colors from next; implements [core.ThemeApplier].
 func (l *Label) ApplyTheme(_, next core.Theme) {
 	if c, ok := next.ColorForRole(l.ColorRole); ok {
 		l.Color = c

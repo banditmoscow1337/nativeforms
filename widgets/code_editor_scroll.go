@@ -133,8 +133,10 @@ func (e *CodeEditor) maxScrollX() float32 {
 	return core.MaxFloat32(0, maxW+16-view.W)
 }
 
+// Measure returns the editor size under c; implements [core.Component].
 func (e *CodeEditor) Measure(c core.Constraints) core.Vec2 { return e.State.Measure(c) }
 
+// Arrange updates the editor bounds, applies any deferred line centering, and clamps scroll offsets; implements [core.Component].
 func (e *CodeEditor) Arrange(r core.Rect) {
 	e.SetBounds(r)
 	e.syncDocument()
@@ -178,6 +180,7 @@ func (e *CodeEditor) VisibleLines() (first, last int) {
 	return first, last
 }
 
+// ScrollToLine scrolls the viewport top to 0-based line.
 func (e *CodeEditor) ScrollToLine(line int) {
 	e.syncDocument()
 	line = min(max(0, line), e.Document.LineCount()-1)
@@ -243,6 +246,7 @@ func (e *CodeEditor) applyTouchScroll(dx, dy float32) (bool, bool) {
 	return false, false
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (e *CodeEditor) StepSmoothScroll(dt float64) bool {
 	animating := false
 	maxY := e.maxScrollY()

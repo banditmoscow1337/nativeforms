@@ -2,6 +2,9 @@ package font
 
 import "unicode/utf8"
 
+// DecodeComposedTextRune decodes the next rune from text[i:], composing a
+// following combining diacritic when supported, and returns the rune, UTF-8
+// byte width, and consumed rune count.
 func DecodeComposedTextRune(text string, i int) (character rune, width, count int) {
 	character, width = utf8.DecodeRuneInString(text[i:])
 	count = 1
@@ -16,6 +19,8 @@ func DecodeComposedTextRune(text string, i int) (character rune, width, count in
 	return character, width, count
 }
 
+// DecodeComposedSliceRune reads runes[i], composing a following combining
+// diacritic when supported, and returns the rune and consumed rune count.
 func DecodeComposedSliceRune(runes []rune, i int) (character rune, count int) {
 	character, count = runes[i], 1
 	if i+1 < len(runes) {
@@ -26,6 +31,8 @@ func DecodeComposedSliceRune(runes []rune, i int) (character rune, count int) {
 	return character, count
 }
 
+// StepAtlasGlyph looks up character in the bitmap atlas, applies kerning
+// against previous, and returns the glyph, its X origin, and the next pen X.
 func StepAtlasGlyph(previous GlyphInfo, character rune, size, x float32) (glyph GlyphInfo, glyphX, nextX float32) {
 	glyph = glyphForRune(character)
 	if glyph.face != nil && glyph.face == previous.face {
@@ -34,6 +41,8 @@ func StepAtlasGlyph(previous GlyphInfo, character rune, size, x float32) (glyph 
 	return glyph, x, x + maxFloat32(0, glyph.advance*size)
 }
 
+// WalkAtlasText traverses text using the bitmap atlas, optionally filling
+// carets and invoking emit for visible glyphs, and returns the total advance.
 func WalkAtlasText(text string, size float32, carets []float32, emit func(GlyphInfo, float32)) float32 {
 	var previous GlyphInfo
 	x := float32(0)
@@ -59,6 +68,8 @@ func WalkAtlasText(text string, size float32, carets []float32, emit func(GlyphI
 	return x
 }
 
+// WalkAtlasCaretX returns the logical X offset of runeIndex in text using the
+// bitmap atlas.
 func WalkAtlasCaretX(text string, size float32, runeIndex int) float32 {
 	if runeIndex <= 0 {
 		return 0
@@ -79,6 +90,8 @@ func WalkAtlasCaretX(text string, size float32, runeIndex int) float32 {
 	return x
 }
 
+// WalkAtlasRunesCaretX returns the logical X offset of runeIndex in runes using
+// the bitmap atlas.
 func WalkAtlasRunesCaretX(runes []rune, size float32, runeIndex int) float32 {
 	if runeIndex <= 0 {
 		return 0
@@ -97,6 +110,8 @@ func WalkAtlasRunesCaretX(runes []rune, size float32, runeIndex int) float32 {
 	return x
 }
 
+// WalkAtlasRunes traverses runes using the bitmap atlas, optionally filling
+// carets and invoking emit for visible glyphs, and returns the total advance.
 func WalkAtlasRunes(runes []rune, size float32, carets []float32, emit func(GlyphInfo, float32)) float32 {
 	var previous GlyphInfo
 	x := float32(0)

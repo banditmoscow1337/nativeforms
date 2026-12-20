@@ -83,16 +83,19 @@ func (v *VirtualTable) applyTouchScroll(dx, dy float32) (bool, bool) {
 	return false, false
 }
 
+// InterceptTouch intercepts touch drag gestures for 2D scrolling; implements [core.TouchInterceptor].
 func (v *VirtualTable) InterceptTouch(event core.Event) bool {
 	maxX, maxY := v.maxScroll()
 	return v.touch.InterceptTouch(v, v.Manager(), event, maxX > 0.5, maxY > 0.5, v.applyTouchScroll)
 }
 
+// Measure computes the table size from its model rows, columns, and header under c; implements [core.Component].
 func (v *VirtualTable) Measure(c core.Constraints) core.Vec2 {
 	rows, cols, h, header, w := v.dimensions()
 	return core.MeasureWithState(&v.State, core.Vec2{X: core.MinFloat32(640, float32(cols)*w), Y: core.MinFloat32(480, float32(rows)*h+header)}, c)
 }
 
+// Arrange updates the table bounds and clamps horizontal and vertical scroll offsets; implements [core.Component].
 func (v *VirtualTable) Arrange(r core.Rect) {
 	v.SetBounds(r)
 	rows, cols, h, header, w := v.dimensions()
@@ -108,6 +111,7 @@ func (v *VirtualTable) Arrange(r core.Rect) {
 	}
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (v *VirtualTable) StepSmoothScroll(dt float64) bool {
 	animating := false
 	maxX, maxY := v.maxScroll()
@@ -147,6 +151,7 @@ func (v *VirtualTable) ModelChanged() {
 	invalidateVirtualModel(&v.State)
 }
 
+// Paint draws visible table rows, cells, column headers, and selection; implements [core.Component].
 func (v *VirtualTable) Paint(c *core.Canvas) {
 	rows, cols, h, header, w := v.dimensions()
 	radius := v.EffectiveCornerRadius(c.Theme())
@@ -190,10 +195,12 @@ func (v *VirtualTable) Paint(c *core.Canvas) {
 	}
 }
 
+// SetSelected updates [VirtualTable.SelectedID], invalidates paint, and invokes [VirtualTable.OnSelect] if changed.
 func (v *VirtualTable) SetSelected(id string) {
 	setVirtualSelectedID(&v.State, &v.SelectedID, id, v.OnSelect)
 }
 
+// Handle processes row clicks, 2D wheel/touch scrolling, and Up/Down selection; implements [core.Component].
 func (v *VirtualTable) Handle(e core.Event) bool {
 	maxX, maxY := v.maxScroll()
 	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, maxX > 0.5, maxY > 0.5, v.applyTouchScroll); consumed || suppressTap {

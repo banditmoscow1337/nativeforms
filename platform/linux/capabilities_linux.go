@@ -9,6 +9,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/platform"
 )
 
+// X11Capabilities reports the desktop features supported by [X11Window].
 func X11Capabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
@@ -17,6 +18,7 @@ func X11Capabilities() platform.Capabilities {
 	}
 }
 
+// WaylandCapabilities reports the desktop features supported by [WaylandWindow].
 func WaylandCapabilities() platform.Capabilities {
 	return platform.Capabilities{
 		SoftwareFrame: true, Pointer: true, Keyboard: true, TextInput: true,
@@ -25,6 +27,7 @@ func WaylandCapabilities() platform.Capabilities {
 	}
 }
 
+// BackendName inspects WAYLAND_DISPLAY and DISPLAY and returns "wayland" or "x11".
 func BackendName() (string, error) {
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
 		return "wayland", nil

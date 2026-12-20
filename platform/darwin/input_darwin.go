@@ -47,8 +47,24 @@ func registerView() error {
 	methods := []objc.MethodDef{
 		{Cmd: selector("windowDidResize:"), Fn: invalidateGeom},
 		{Cmd: selector("windowDidChangeBackingProperties:"), Fn: invalidateGeom},
-		{Cmd: selector("windowDidBecomeKey:"), Fn: invalidateGeom},
-		{Cmd: selector("windowDidResignKey:"), Fn: invalidateGeom},
+		{Cmd: selector("windowDidBecomeKey:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if w := viewWindows[self]; w != nil {
+				w.geomValid = false
+				w.manager.InvalidateLayout()
+				if w.options.OnFocusChanged != nil {
+					w.options.OnFocusChanged(true)
+				}
+			}
+		}},
+		{Cmd: selector("windowDidResignKey:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if w := viewWindows[self]; w != nil {
+				w.geomValid = false
+				w.manager.InvalidateLayout()
+				if w.options.OnFocusChanged != nil {
+					w.options.OnFocusChanged(false)
+				}
+			}
+		}},
 		{Cmd: selector("windowDidMiniaturize:"), Fn: invalidateGeom},
 		{Cmd: selector("windowDidDeminiaturize:"), Fn: invalidateGeom},
 		{Cmd: selector("windowShouldClose:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) bool {

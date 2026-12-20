@@ -69,6 +69,10 @@ func (e *CodeEditor) openSelectionMenu() core.PopupID {
 	return e.selectionPopup
 }
 
+// Handle processes pointer, touch, scroll, IME composition, clipboard, and
+// keyboard events for the code editor, including selection-handle dragging,
+// scrollbar dragging, gutter breakpoint toggling, and context menus.
+// Handle implements [core.Component].
 func (e *CodeEditor) Handle(event core.Event) bool {
 	e.syncDocument()
 	// Handle selection handle dragging before touch scroll so dragging a handle

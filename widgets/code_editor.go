@@ -84,6 +84,7 @@ func (e *CodeEditor) Close() {
 	recycleCodeEditor(e)
 }
 
+// ReleaseDetached releases retained document references and caches when the editor is detached from the tree.
 func (e *CodeEditor) ReleaseDetached() {
 	recycleCodeEditor(e)
 }
@@ -238,6 +239,7 @@ func (e *CodeEditor) invalidateLineCache() {
 	}
 }
 
+// SetDocument replaces the backing [editor.Document], resets scroll/caret/diagnostics/breakpoints, and invalidates layout.
 func (e *CodeEditor) SetDocument(document *editor.Document) {
 	e.HideCompletions()
 	if document == nil {
@@ -275,6 +277,7 @@ func (e *CodeEditor) SetDocument(document *editor.Document) {
 	e.InvalidateLayout()
 }
 
+// Text returns the full UTF-8 text of [CodeEditor.Document].
 func (e *CodeEditor) Text() string { e.syncDocument(); return e.Document.Text() }
 
 // SetDiagnostics sets per-line error/warning markers to render inside the editor
@@ -332,6 +335,7 @@ func (e *CodeEditor) SetDebugLine(line int) {
 // DebugLine returns the 0-based active execution line during debugging (-1 if none).
 func (e *CodeEditor) DebugLine() int { return e.debugLine }
 
+// SetBreakpoint enables or clears a breakpoint on 0-based line, invoking [CodeEditor.OnBreakpointChange] if changed.
 func (e *CodeEditor) SetBreakpoint(line int, enabled bool) bool {
 	e.syncDocument()
 	if line < 0 || line >= e.Document.LineCount() || e.breakpoints[line] == enabled {
@@ -351,8 +355,10 @@ func (e *CodeEditor) SetBreakpoint(line int, enabled bool) bool {
 	return true
 }
 
+// Breakpoint reports whether a breakpoint is set on 0-based line.
 func (e *CodeEditor) Breakpoint(line int) bool { return e.breakpoints[line] }
 
+// BreakpointLines returns all active 0-based breakpoint line numbers in ascending order.
 func (e *CodeEditor) BreakpointLines() []int {
 	lines := make([]int, 0, len(e.breakpoints))
 	for line := range e.breakpoints {

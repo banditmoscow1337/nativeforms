@@ -142,9 +142,15 @@ func portalFile(parent, name string, save, folder bool, pump func() error) (stri
 		}
 	}
 }
-func (w *X11Window) OpenFile() (string, error)            { return w.fileDialog("", false, false) }
+
+// OpenFile opens an XDG desktop portal file-open dialog parented to w.
+func (w *X11Window) OpenFile() (string, error) { return w.fileDialog("", false, false) }
+
+// SaveFile opens an XDG desktop portal save-file dialog prefilled with name.
 func (w *X11Window) SaveFile(name string) (string, error) { return w.fileDialog(name, true, false) }
-func (w *X11Window) OpenFolder() (string, error)          { return w.fileDialog("", false, true) }
+
+// OpenFolder opens an XDG desktop portal folder chooser parented to w.
+func (w *X11Window) OpenFolder() (string, error) { return w.fileDialog("", false, true) }
 func (w *X11Window) fileDialog(name string, save, folder bool) (string, error) {
 	if w == nil || w.conn == nil || w.modal {
 		return "", fmt.Errorf("x11: file dialog needs an available running window")
@@ -177,9 +183,15 @@ func (w *X11Window) fileDialog(name string, save, folder bool) (string, error) {
 		return w.clipboardDispatch(packet)
 	})
 }
-func (w *WaylandWindow) OpenFile() (string, error)            { return w.fileDialog("", false, false) }
+
+// OpenFile opens an XDG desktop portal file-open dialog for w.
+func (w *WaylandWindow) OpenFile() (string, error) { return w.fileDialog("", false, false) }
+
+// SaveFile opens an XDG desktop portal save-file dialog prefilled with name.
 func (w *WaylandWindow) SaveFile(name string) (string, error) { return w.fileDialog(name, true, false) }
-func (w *WaylandWindow) OpenFolder() (string, error)          { return w.fileDialog("", false, true) }
+
+// OpenFolder opens an XDG desktop portal folder chooser for w.
+func (w *WaylandWindow) OpenFolder() (string, error) { return w.fileDialog("", false, true) }
 func (w *WaylandWindow) fileDialog(name string, save, folder bool) (string, error) {
 	if w == nil || w.wire == nil || w.modal {
 		return "", fmt.Errorf("wayland: file dialog needs an available running window")

@@ -20,6 +20,8 @@ func (d *Document) join(left, right *piece, entry *historyEntry) *piece {
 	return n
 }
 
+// split partitions the persistent treap at byte offset without mutating nodes
+// from prior transactions, sharing untouched subtrees between both halves.
 func (d *Document) split(root *piece, offset int, entry *historyEntry) (*piece, *piece) {
 	if root == nil {
 		return nil, nil
@@ -128,6 +130,8 @@ func (d *Document) replaceExactPiece(root *piece, start, end int, text string, e
 	return nil, false
 }
 
+// applySorted applies non-overlapping edits from highest offset to lowest so
+// earlier pre-transaction byte offsets remain valid without shifting.
 func (d *Document) applySorted(root *piece, edits []Edit, entry *historyEntry) *piece {
 	for i := len(edits) - 1; i >= 0; i-- {
 		edit := edits[i]

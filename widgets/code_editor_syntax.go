@@ -8,6 +8,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+// SetStyleRanges applies validated syntax style ranges for document version, returning [ErrStaleCodeStyle] or [ErrInvalidCodeStyle] on mismatch.
 func (e *CodeEditor) SetStyleRanges(version uint64, ranges []StyledRange) error {
 	e.syncDocument()
 	validated, err := e.validateRanges(version, ranges)

@@ -8,14 +8,12 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
-	"strconv"
 	"time"
 
-	ui "github.com/banditmoscow1337/nativeforms/widgets"
-
-	"github.com/banditmoscow1337/nativeforms/font"
-
+	"github.com/banditmoscow1337/nativeforms/cmd/internal/demokit"
 	"github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/font"
+	ui "github.com/banditmoscow1337/nativeforms/widgets"
 )
 
 func (d *demoApp) buildProfilerTab() core.Component {
@@ -45,11 +43,11 @@ func (d *demoApp) buildProfilerTab() core.Component {
 		runtime.GC()
 		debug.FreeOSMemory()
 		after := readHeapAlloc()
-		d.logf("GC complete: HeapAlloc %s -> %s", formatBytes(before), formatBytes(after))
+		d.logf("GC complete: HeapAlloc %s -> %s", demokit.FormatBytes(before), demokit.FormatBytes(after))
 	})
 
 	btnHeap := newFlexButtonKey("prof.btn_heap", func() {
-		path := nonEmpty(d.flags.memProfile, "heap.pprof")
+		path := demokit.NonEmpty(d.flags.memProfile, "heap.pprof")
 		if err := writeHeapProfile(path); err != nil {
 			d.logf("Error saving heap profile: %v", err)
 		} else {
@@ -69,12 +67,10 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	})
 
 	btnResetStats := newFlexButtonKey("prof.btn_reset", func() {
-		d.mu.Lock()
-		d.framesTotal = 0
-		d.maxBuild, d.maxPaint, d.maxLayout = 0, 0, 0
-		d.sumBuildNS, d.allocBytesSum, d.allocObjSum = 0, 0, 0
-		d.card1Cache, d.card2Cache, d.card3Cache = throttledText{}, throttledText{}, throttledText{}
-		d.mu.Unlock()
+		d.frameStats.Reset()
+		d.card1Cache.Reset()
+		d.card2Cache.Reset()
+		d.card3Cache.Reset()
 		d.logf("Peak frame metrics reset")
 	})
 	actions.Add(btnGC, btnHeap, btnAllocs, btnResetStats)
@@ -87,62 +83,49 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	cards.ColumnGap = 10
 	cards.RowGap = 10
 
-	cardFrame := d.makeMetricCardKey("prof.card1_title", func() string {
-		return d.formatThrottled(&d.card1Cache, func() string {
-			d.mu.Lock()
-			s := d.lastSample
-			total := d.framesTotal
-			maxB, maxL, maxP := d.maxBuild, d.maxLayout, d.maxPaint
-			sumB := d.sumBuildNS
-			d.mu.Unlock()
-			avgB := time.Duration(0)
-			if total > 0 {
-				avgB = time.Duration(sumB / total)
-			}
+	cardFrame := demokit.MakeMetricCardKey(d.darkTheme, "prof.card1_title", false, func() string {
+		return d.card1Cache.Format(250*time.Millisecond, func() string {
+			snap := d.frameStats.Snapshot()
+			s := snap.Last
 			return d.trf(
 				"prof.card1_fmt",
-				total, nonEmpty(s.Backend, "n/a"),
+				snap.Frames, demokit.NonEmpty(s.Backend, "n/a"),
 				s.Width, s.Height, s.DamagePixels,
-				s.Build.Round(time.Microsecond), avgB.Round(time.Microsecond), maxB.Round(time.Microsecond),
-				s.Layout.Round(time.Microsecond), maxL.Round(time.Microsecond),
-				s.Paint.Round(time.Microsecond), maxP.Round(time.Microsecond),
+				s.Build.Round(time.Microsecond), snap.AvgBuild.Round(time.Microsecond), snap.MaxBuild.Round(time.Microsecond),
+				s.Layout.Round(time.Microsecond), snap.MaxLayout.Round(time.Microsecond),
+				s.Paint.Round(time.Microsecond), snap.MaxPaint.Round(time.Microsecond),
 				s.TextLayout.Round(time.Microsecond), s.Raster.Round(time.Microsecond),
 				s.Upload.Round(time.Microsecond), s.Present.Round(time.Microsecond),
 				s.Commands, s.Masks, s.Images,
 				s.Glyphs, s.TextRunes,
-				s.Batches, s.Vertices, s.TextureUploads, formatBytes(uint64(max(int64(0), s.UploadBytes))),
+				s.Batches, s.Vertices, s.TextureUploads, demokit.FormatBytes(uint64(max(int64(0), s.UploadBytes))),
 			)
 		})
 	})
 
-	cardMem := d.makeMetricCardKey("prof.card2_title", func() string {
-		return d.formatThrottled(&d.card2Cache, func() string {
-			d.mu.Lock()
-			lastAllocB, lastAllocO := d.lastSample.AllocBytes, d.lastSample.AllocObjects
-			sumAllocB, sumAllocO := d.allocBytesSum, d.allocObjSum
-			d.mu.Unlock()
-			m := readRuntimeMemSnapshot()
+	cardMem := demokit.MakeMetricCardKey(d.darkTheme, "prof.card2_title", false, func() string {
+		return d.card2Cache.Format(250*time.Millisecond, func() string {
+			snap := d.frameStats.Snapshot()
+			m := demokit.ReadRuntimeMemSnapshot()
 			return d.trf(
 				"prof.card2_fmt",
-				formatBytes(m.heapAlloc),
-				formatBytes(m.heapInuse), formatBytes(m.heapIdle),
-				formatBytes(m.heapSys), formatBytes(m.totalSys),
-				m.heapObjects,
-				formatBytes(m.totalAlloc),
-				m.mallocs, m.frees,
-				m.numGC,
+				demokit.FormatBytes(m.HeapAlloc),
+				demokit.FormatBytes(m.HeapInuse), demokit.FormatBytes(m.HeapIdle),
+				demokit.FormatBytes(m.HeapSys), demokit.FormatBytes(m.TotalSys),
+				m.HeapObjects,
+				demokit.FormatBytes(m.TotalAlloc),
+				m.Mallocs, m.Frees,
+				m.NumGC,
 				runtime.NumGoroutine(), runtime.GOMAXPROCS(0),
-				formatBytes(lastAllocB), lastAllocO,
-				formatBytes(sumAllocB), sumAllocO,
+				demokit.FormatBytes(snap.Last.AllocBytes), snap.Last.AllocObjects,
+				demokit.FormatBytes(snap.AllocBytesSum), snap.AllocObjSum,
 			)
 		})
 	})
 
-	cardCache := d.makeMetricCardKey("prof.card3_title", func() string {
-		return d.formatThrottled(&d.card3Cache, func() string {
-			d.mu.Lock()
-			fHits, fMisses := d.lastSample.TextCacheHits, d.lastSample.TextCacheMisses
-			d.mu.Unlock()
+	cardCache := demokit.MakeMetricCardKey(d.darkTheme, "prof.card3_title", false, func() string {
+		return d.card3Cache.Format(250*time.Millisecond, func() string {
+			snap := d.frameStats.Snapshot()
 			glyphBytes, glyphEntries := d.fonts.CacheUsage()
 			layoutBytes, layoutEntries, hits, misses := d.fonts.LayoutCacheStats()
 			hitRate := 0.0
@@ -151,10 +134,10 @@ func (d *demoApp) buildProfilerTab() core.Component {
 			}
 			return d.trf(
 				"prof.card3_fmt",
-				formatBytes(uint64(glyphBytes)), glyphEntries,
-				formatBytes(uint64(layoutBytes)), layoutEntries,
+				demokit.FormatBytes(uint64(glyphBytes)), glyphEntries,
+				demokit.FormatBytes(uint64(layoutBytes)), layoutEntries,
 				hits, misses, hitRate,
-				fHits, fMisses,
+				snap.Last.TextCacheHits, snap.Last.TextCacheMisses,
 				d.stressRunning.Load(),
 				d.stressStep.Load(),
 				d.manager.DisplayScale(),
@@ -171,35 +154,15 @@ func (d *demoApp) buildProfilerTab() core.Component {
 	return root
 }
 
-func (d *demoApp) makeMetricCardKey(headingKey string, textFn func() string) core.Component {
-	card := ui.NewStack(core.Vertical, 6)
-	card.Padding = core.All(10)
-	card.Background = d.darkTheme.PanelAlt
-	card.Border = d.darkTheme.Border
-	card.BorderWidth = 1
-
-	hdr := ui.NewLabelKey(headingKey)
-	hdr.Font = font.Spec{Size: 14, Weight: 700}
-
-	body := ui.NewLabel("")
-	body.Font = font.Spec{Family: "monospace", Size: 15}
-	body.TextFunc = textFn
-
-	card.Add(hdr, body)
-	return card
-}
-
 func (d *demoApp) shortPerfSummary() string {
-	return d.formatThrottled(&d.bannerCache, func() string {
-		d.mu.Lock()
-		s := d.lastSample
-		total := d.framesTotal
-		d.mu.Unlock()
-		m := readRuntimeMemSnapshot()
+	return d.bannerCache.Format(250*time.Millisecond, func() string {
+		snap := d.frameStats.Snapshot()
+		s := snap.Last
+		m := demokit.ReadRuntimeMemSnapshot()
 		return fmt.Sprintf(
 			"Frames: %d | Build: %v | Cmds: %d | Glyphs: %d | Allocs: %d (%s) | Heap: %s | GC: %d",
-			total, s.Build.Round(time.Microsecond), s.Commands, s.Glyphs,
-			s.AllocObjects, formatBytes(s.AllocBytes), formatBytes(m.heapAlloc), m.numGC,
+			snap.Frames, s.Build.Round(time.Microsecond), s.Commands, s.Glyphs,
+			s.AllocObjects, demokit.FormatBytes(s.AllocBytes), demokit.FormatBytes(m.HeapAlloc), m.NumGC,
 		)
 	})
 }
@@ -228,25 +191,5 @@ func writeNamedProfile(name, path string) error {
 }
 
 func readHeapAlloc() uint64 {
-	return readRuntimeMemSnapshot().heapAlloc
-}
-
-func formatBytes(b uint64) string {
-	const unit = 1024
-	if b < unit {
-		return strconv.FormatUint(b, 10) + " B"
-	}
-	div, exp := uint64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return strconv.FormatFloat(float64(b)/float64(div), 'f', 2, 64) + " " + string("KMGTPE"[exp]) + "iB"
-}
-
-func nonEmpty(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
+	return demokit.ReadRuntimeMemSnapshot().HeapAlloc
 }

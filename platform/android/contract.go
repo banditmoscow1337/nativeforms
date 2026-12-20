@@ -29,11 +29,24 @@ const (
 	FileDialogSaveFile   int32 = 2
 )
 
+// LifecycleState represents an Android Activity or system lifecycle event
+// delivered via [Bridge.OnLifecycle].
+type LifecycleState int32
+
+const (
+	// LifecycleResumed corresponds to Activity.onResume.
+	LifecycleResumed LifecycleState = 0
+	// LifecyclePaused corresponds to Activity.onPause.
+	LifecyclePaused LifecycleState = 1
+	// LifecycleTimeZoneChanged corresponds to Intent.ACTION_TIMEZONE_CHANGED.
+	LifecycleTimeZoneChanged LifecycleState = 2
+)
+
 // HostCallbacks defines the Go -> Kotlin callback contract.
 //
 // All parameter and return types are restricted to gomobile-bindable
-// primitives (bool, int32, float32, string, []byte) so a thin mobile package
-// can expose the same interface directly to Kotlin/Java.
+// primitives (bool, int32, float32, string, []byte, error) so a thin mobile
+// package can expose the same interface directly to Kotlin/Java.
 type HostCallbacks interface {
 	// RequestFrame asks the Android host to schedule the next Choreographer vsync callback.
 	RequestFrame()
@@ -50,6 +63,9 @@ type HostCallbacks interface {
 	// OpenFileDialog launches a Storage Access Framework picker for mode (FileDialog*)
 	// and delivers the result asynchronously via [Bridge.OnFileDialogResult].
 	OpenFileDialog(requestID int32, mode int32, defaultName string)
+	// OpenExternal opens a local file path or URI in an external Android app
+	// via Intent.ACTION_VIEW (using FileProvider for local paths).
+	OpenExternal(uriOrPath, mimeType string) error
 	// ShapeText shapes and rasterizes a single line of text via Android's
 	// StaticLayout + Bitmap, returning an NFST-encoded binary payload or nil
 	// to fall back to the pure-Go font rasterizer.

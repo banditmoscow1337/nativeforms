@@ -20,12 +20,16 @@ type Rect struct {
 	H float32
 }
 
+// Contains reports whether logical point (x, y) lies inside r, using
+// half-open bounds [X, X+W) and [Y, Y+H).
 func (r Rect) Contains(x, y float32) bool {
 	return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
 }
 
+// Empty reports whether r has non-positive width or height.
 func (r Rect) Empty() bool { return r.W <= 0 || r.H <= 0 }
 
+// Inset returns r shrunk by in, clamping resulting dimensions to zero.
 func (r Rect) Inset(in Insets) Rect {
 	return Rect{
 		X: r.X + in.Left,
@@ -35,6 +39,8 @@ func (r Rect) Inset(in Insets) Rect {
 	}
 }
 
+// IntersectRect returns the overlapping region of a and b, or a zero-sized
+// [Rect] when they do not intersect.
 func IntersectRect(a, b Rect) Rect {
 	x0 := MaxFloat32(a.X, b.X)
 	y0 := MaxFloat32(a.Y, b.Y)
@@ -51,10 +57,12 @@ type Insets struct {
 	Left   float32
 }
 
+// All returns uniform [Insets] with value on every side.
 func All(value float32) Insets {
 	return Insets{Top: value, Right: value, Bottom: value, Left: value}
 }
 
+// Symmetric returns [Insets] with horizontal left/right and vertical top/bottom distances.
 func Symmetric(horizontal, vertical float32) Insets {
 	return Insets{Top: vertical, Right: horizontal, Bottom: vertical, Left: horizontal}
 }
@@ -67,6 +75,7 @@ type Color struct {
 	A float32
 }
 
+// RGBA constructs a normalized [Color] from 8-bit channel values [0..255].
 func RGBA(r, g, b, a uint8) Color {
 	const scale = 1.0 / 255.0
 	return Color{
@@ -77,6 +86,7 @@ func RGBA(r, g, b, a uint8) Color {
 	}
 }
 
+// WithAlpha returns a copy of c with its alpha channel clamped to [0..1].
 func (c Color) WithAlpha(alpha float32) Color {
 	c.A = ClampFloat32(alpha, 0, 1)
 	return c
@@ -237,6 +247,7 @@ func ParseHexColor(s string) (Color, bool) {
 	}
 }
 
+// Transparent is the zero-value fully transparent [Color].
 var Transparent = Color{}
 
 // Constraints bounds the minimum and maximum size during layout measurement.
@@ -246,9 +257,13 @@ type Constraints struct {
 	BoundedX, BoundedY bool
 }
 
+// HasMaxX reports whether c enforces an upper bound on width.
 func (c Constraints) HasMaxX() bool { return c.BoundedX || c.Max.X > 0 }
+
+// HasMaxY reports whether c enforces an upper bound on height.
 func (c Constraints) HasMaxY() bool { return c.BoundedY || c.Max.Y > 0 }
 
+// Constrain clamps size to satisfy c's minimum and active maximum bounds.
 func (constraints Constraints) Constrain(size Vec2) Vec2 {
 	size.X = MaxFloat32(size.X, constraints.Min.X)
 	size.Y = MaxFloat32(size.Y, constraints.Min.Y)
@@ -264,6 +279,7 @@ func (constraints Constraints) Constrain(size Vec2) Vec2 {
 // Direction selects horizontal or vertical layout orientation.
 type Direction uint8
 
+// Layout [Direction] modes for container widgets.
 const (
 	Overlay Direction = iota
 	Horizontal
@@ -273,6 +289,7 @@ const (
 // Align controls cross-axis or content alignment within a container.
 type Align uint8
 
+// Cross-axis and content [Align] modes.
 const (
 	AlignStart Align = iota
 	AlignCenter
@@ -284,6 +301,7 @@ const (
 // Anchor selects a screen or parent anchor point for overlays and popups.
 type Anchor uint8
 
+// Positioning [Anchor] points for overlay and popup placement.
 const (
 	AnchorTopLeft Anchor = iota
 	AnchorTop
@@ -300,6 +318,7 @@ const (
 // TextAlign controls horizontal alignment of single- or multi-line text.
 type TextAlign uint8
 
+// Horizontal [TextAlign] modes.
 const (
 	TextLeft TextAlign = iota
 	TextCenter
@@ -331,6 +350,7 @@ type Theme struct {
 	Mobile         bool
 }
 
+// DefaultTheme returns the built-in dark desktop [Theme] preset.
 func DefaultTheme() Theme {
 	return Theme{
 		Text:           RGBA(240, 242, 245, 255),
@@ -354,6 +374,7 @@ func DefaultTheme() Theme {
 	}
 }
 
+// LightTheme returns the built-in light desktop [Theme] preset.
 func LightTheme() Theme {
 	return Theme{
 		Text:           RGBA(24, 28, 36, 255),
@@ -404,14 +425,17 @@ func (t Theme) IsMobile() bool {
 	return t.Mobile
 }
 
+// IsLight reports whether t's panel background has perceived luminance above 0.5.
 func (t Theme) IsLight() bool {
 	return t.Panel.R*0.299+t.Panel.G*0.587+t.Panel.B*0.114 > 0.5
 }
 
+// ClampFloat32 clamps value into the inclusive range [low, high].
 func ClampFloat32(value, low, high float32) float32 {
 	return MinFloat32(MaxFloat32(value, low), high)
 }
 
+// MaxFloat32 returns the larger of a and b.
 func MaxFloat32(a, b float32) float32 {
 	if a > b {
 		return a
@@ -419,6 +443,7 @@ func MaxFloat32(a, b float32) float32 {
 	return b
 }
 
+// MinFloat32 returns the smaller of a and b.
 func MinFloat32(a, b float32) float32 {
 	if a < b {
 		return a
@@ -426,6 +451,7 @@ func MinFloat32(a, b float32) float32 {
 	return b
 }
 
+// AbsFloat32 returns the absolute value of x.
 func AbsFloat32(x float32) float32 {
 	if x < 0 {
 		return -x
@@ -433,6 +459,7 @@ func AbsFloat32(x float32) float32 {
 	return x
 }
 
+// EnabledOpacity returns 1 when enabled is true and 0.45 when disabled.
 func EnabledOpacity(enabled bool) float32 {
 	if enabled {
 		return 1

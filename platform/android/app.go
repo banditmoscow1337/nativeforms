@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -33,6 +34,10 @@ type Options struct {
 	OnThemeChanged func(dark bool)
 	// OnFontScaleChanged is invoked after Android's Configuration.fontScale changes.
 	OnFontScaleChanged func(fontScale float32)
+	// OnDeepLink is invoked when Android delivers an incoming deep-link URI.
+	OnDeepLink func(uri string)
+	// OnLifecycle is invoked on Activity lifecycle or timezone transitions.
+	OnLifecycle func(LifecycleState)
 }
 
 type surfacePresenter interface {
@@ -320,6 +325,22 @@ func (a *App) OpenFolder() (string, error) {
 // SaveFile implements [platform.FileDialogs].
 func (a *App) SaveFile(defaultName string) (string, error) {
 	return a.runFileDialog(FileDialogSaveFile, defaultName)
+}
+
+// OpenExternal opens a local file path or URI in an external Android application
+// via [HostCallbacks.OpenExternal].
+func (a *App) OpenExternal(uriOrPath, mimeType string) error {
+	if a == nil || a.host == nil {
+		return fmt.Errorf("android: OpenExternal: %w", platform.ErrUnsupported)
+	}
+	if a.closed.Load() {
+		return errors.New("android: app closed")
+	}
+	target := strings.TrimSpace(uriOrPath)
+	if target == "" {
+		return errors.New("android: empty path or URI")
+	}
+	return a.host.OpenExternal(target, strings.TrimSpace(mimeType))
 }
 
 func (a *App) runFileDialog(mode int32, defaultName string) (string, error) {

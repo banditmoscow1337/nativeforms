@@ -31,6 +31,8 @@ func init() {
 	}
 }
 
+// Tessellate converts commands into clipped GPU triangles written into dst,
+// reusing dst's backing storage when capacity permits.
 func Tessellate(commands []DrawCommand, dst []Vertex) []Vertex {
 	dst = dst[:0]
 	for i := range commands {
@@ -278,6 +280,8 @@ func tessellateRoundedRect(c DrawCommand, dst []Vertex) []Vertex {
 	return dst
 }
 
+// clipPolygonAxis clips a convex polygon against one axis-aligned half-plane
+// using Sutherland-Hodgman clipping, appending the result to dst.
 func clipPolygonAxis(src []Vec2, dst []Vec2, xAxis, minSide bool, bound float32) []Vec2 {
 	if len(src) < 3 {
 		return dst[:0]
@@ -345,6 +349,8 @@ func emitClippedN(n int, poly [4]Vec2, r Rect, uv float32, tint Color, dst []Ver
 	return dst
 }
 
+// tessellateMask converts an alpha mask into clipped quads, merging adjacent
+// pixels with identical alpha on each scanline to minimize emitted vertices.
 func tessellateMask(c DrawCommand, dst []Vertex) []Vertex {
 	if c.Mask == nil || c.Mask.Bounds().Empty() || c.Rect.Empty() {
 		return dst

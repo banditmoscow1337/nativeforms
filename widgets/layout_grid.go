@@ -6,8 +6,11 @@ import "github.com/banditmoscow1337/nativeforms/core"
 type TrackMode uint8
 
 const (
+	// TrackAuto sizes the track to fit its children's intrinsic size.
 	TrackAuto TrackMode = iota
+	// TrackFixed sizes the track to a fixed logical pixel dimension.
 	TrackFixed
+	// TrackStar distributes remaining space proportionally by weight.
 	TrackStar
 )
 
@@ -41,6 +44,7 @@ func NewGrid(columns ...Track) *Grid {
 	return g
 }
 
+// AddAt places child at the given row and column with rowSpan and colSpan, expanding tracks as needed.
 func (g *Grid) AddAt(child core.Component, row, col, rowSpan, colSpan int) {
 	if child == nil || row < 0 || col < 0 {
 		return
@@ -64,6 +68,7 @@ func (g *Grid) AddAt(child core.Component, row, col, rowSpan, colSpan int) {
 	g.State.Add(child)
 }
 
+// Remove detaches child from the grid and clears its cell placement, returning true if removed.
 func (g *Grid) Remove(child core.Component) bool {
 	if !g.State.Remove(child) {
 		return false
@@ -77,6 +82,7 @@ func (g *Grid) Remove(child core.Component) bool {
 	return true
 }
 
+// AddRow appends a new two-column row containing label in column 0 and control in column 1.
 func (g *Grid) AddRow(label, control core.Component) {
 	row := len(g.Rows)
 	g.AddAt(label, row, 0, 1, 1)
@@ -224,6 +230,7 @@ func (g *Grid) measureRowHeights(cols, rows []float32, includeColGap bool) {
 	}
 }
 
+// Measure computes the grid size from its tracks and children under c; implements [core.Component].
 func (g *Grid) Measure(c core.Constraints) core.Vec2 {
 	cols, rows := g.intrinsic()
 	if c.HasMaxX() {
@@ -233,6 +240,7 @@ func (g *Grid) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&g.State, core.Vec2{X: sumTracks(cols, g.ColumnGap), Y: sumTracks(rows, g.RowGap)}, c)
 }
 
+// Arrange distributes grid tracks within bounds and positions each child cell; implements [core.Component].
 func (g *Grid) Arrange(bounds core.Rect) {
 	g.SetBounds(bounds)
 	cols, rows := g.intrinsic()
@@ -342,6 +350,7 @@ func (p *SplitPane) visibleChildren() (firstVis, secondVis bool) {
 	return firstVis, secondVis
 }
 
+// Measure computes the combined size of visible panes and divider under c; implements [core.Component].
 func (p *SplitPane) Measure(c core.Constraints) core.Vec2 {
 	firstVis, secondVis := p.visibleChildren()
 	a, b := core.Vec2{}, core.Vec2{}
@@ -361,6 +370,7 @@ func (p *SplitPane) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&p.State, core.Vec2{X: a.X + b.X + div, Y: core.MaxFloat32(a.Y, b.Y)}, c)
 }
 
+// Arrange splits r between [SplitPane.First] and [SplitPane.Second] according to [SplitPane.Ratio]; implements [core.Component].
 func (p *SplitPane) Arrange(r core.Rect) {
 	p.SetBounds(r)
 	firstVis, secondVis := p.visibleChildren()
@@ -405,6 +415,7 @@ func (p *SplitPane) Arrange(r core.Rect) {
 	}
 }
 
+// Paint draws the divider bar when both panes are visible; implements [core.Component].
 func (p *SplitPane) Paint(c *core.Canvas) {
 	firstVis, secondVis := p.visibleChildren()
 	if !firstVis || !secondVis {
@@ -423,6 +434,7 @@ func (p *SplitPane) Paint(c *core.Canvas) {
 	}
 }
 
+// Handle processes pointer dragging on the divider bar; implements [core.Component].
 func (p *SplitPane) Handle(e core.Event) bool {
 	firstVis, secondVis := p.visibleChildren()
 	if !firstVis || !secondVis {

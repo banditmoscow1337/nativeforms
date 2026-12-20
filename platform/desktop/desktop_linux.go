@@ -4,6 +4,8 @@ package desktop
 
 import (
 	"fmt"
+	"os/exec"
+	"strings"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
 	"github.com/banditmoscow1337/nativeforms/platform"
@@ -70,4 +72,12 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 	default:
 		return nil, fmt.Errorf("desktop: unknown Linux backend %q", backend)
 	}
+}
+
+func openExternal(pathOrURL string) error {
+	target := strings.TrimSpace(pathOrURL)
+	if target == "" {
+		return fmt.Errorf("desktop: empty path or URL")
+	}
+	return exec.Command("xdg-open", target).Start()
 }

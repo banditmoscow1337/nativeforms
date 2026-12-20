@@ -3,34 +3,11 @@
 package main
 
 import (
-	"runtime/metrics"
 	"strconv"
 	"time"
 
 	"github.com/banditmoscow1337/nativeforms/core"
 )
-
-type throttledText struct {
-	updated time.Time
-	value   string
-}
-
-func (d *demoApp) formatThrottled(slot *throttledText, compute func() string) string {
-	now := time.Now()
-	d.mu.Lock()
-	if slot.value != "" && now.Sub(slot.updated) < 250*time.Millisecond {
-		txt := slot.value
-		d.mu.Unlock()
-		return txt
-	}
-	d.mu.Unlock()
-	txt := compute()
-	d.mu.Lock()
-	slot.value = txt
-	slot.updated = now
-	d.mu.Unlock()
-	return txt
-}
 
 func appendJSONIntField(dst []byte, key string, val int64, comma bool) []byte {
 	dst = append(dst, '"')
@@ -116,26 +93,15 @@ func (d *demoApp) setupObserver(trackAllocs bool) {
 	}
 	d.manager.SetFrameObserver(func(sample core.FrameSample) {
 		now := time.Now()
-		d.mu.Lock()
-		d.framesTotal++
-		d.lastSample = sample
-		d.sumBuildNS += uint64(sample.Build.Nanoseconds())
-		if sample.Build > d.maxBuild {
-			d.maxBuild = sample.Build
-		}
-		if sample.Paint > d.maxPaint {
-			d.maxPaint = sample.Paint
-		}
-		if sample.Layout > d.maxLayout {
-			d.maxLayout = sample.Layout
-		}
-		d.allocBytesSum += sample.AllocBytes
-		d.allocObjSum += sample.AllocObjects
+		d.frameStats.Record(sample)
 		if d.jsonlWriter != nil {
-			d.jsonlBuf = appendFrameRecordJSON(d.jsonlBuf[:0], now.UTC(), sample)
-			_, _ = d.jsonlWriter.Write(d.jsonlBuf)
+			d.mu.Lock()
+			if d.jsonlWriter != nil {
+				d.jsonlBuf = appendFrameRecordJSON(d.jsonlBuf[:0], now.UTC(), sample)
+				_, _ = d.jsonlWriter.Write(d.jsonlBuf)
+			}
+			d.mu.Unlock()
 		}
-		d.mu.Unlock()
 
 		// Drive fast-interval stress steps directly on the UI frame loop to avoid
 		// cross-thread ticker condvar wakeups and Objective-C postEvent calls.
@@ -147,55 +113,4 @@ func (d *demoApp) setupObserver(trackAllocs bool) {
 			}
 		}
 	}, core.FrameObserverOptions{TrackAllocations: trackAllocs})
-}
-
-type runtimeMemSnapshot struct {
-	heapAlloc   uint64
-	heapInuse   uint64
-	heapIdle    uint64
-	heapSys     uint64
-	totalSys    uint64
-	heapObjects uint64
-	totalAlloc  uint64
-	mallocs     uint64
-	frees       uint64
-	numGC       uint64
-}
-
-func readRuntimeMemSnapshot() runtimeMemSnapshot {
-	samples := [...]metrics.Sample{
-		{Name: "/memory/classes/heap/objects:bytes"},
-		{Name: "/memory/classes/heap/unused:bytes"},
-		{Name: "/memory/classes/heap/free:bytes"},
-		{Name: "/memory/classes/heap/released:bytes"},
-		{Name: "/memory/classes/total:bytes"},
-		{Name: "/gc/heap/objects:objects"},
-		{Name: "/gc/heap/allocs:bytes"},
-		{Name: "/gc/heap/allocs:objects"},
-		{Name: "/gc/heap/frees:objects"},
-		{Name: "/gc/cycles/total:gc-cycles"},
-	}
-	metrics.Read(samples[:])
-	val := func(i int) uint64 {
-		if samples[i].Value.Kind() == metrics.KindUint64 {
-			return samples[i].Value.Uint64()
-		}
-		return 0
-	}
-	heapObj := val(0)
-	heapUnused := val(1)
-	heapFree := val(2)
-	heapReleased := val(3)
-	return runtimeMemSnapshot{
-		heapAlloc:   heapObj,
-		heapInuse:   heapObj + heapUnused,
-		heapIdle:    heapFree + heapReleased,
-		heapSys:     heapObj + heapUnused + heapFree + heapReleased,
-		totalSys:    val(4),
-		heapObjects: val(5),
-		totalAlloc:  val(6),
-		mallocs:     val(7),
-		frees:       val(8),
-		numGC:       val(9),
-	}
 }

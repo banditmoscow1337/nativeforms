@@ -37,6 +37,7 @@ func NewTextEditor(text string) *TextEditor {
 	return &TextEditor{Text: text, Caret: n, Anchor: n}
 }
 
+// SetText replaces the buffer text, moves the caret to the end, and clears undo/redo history.
 func (e *TextEditor) SetText(text string) {
 	e.version++
 	e.lastEdit = textEdit{}
@@ -52,6 +53,7 @@ func (e *TextEditor) selection() (int, int) {
 	return min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
 }
 
+// Selection returns the currently selected text substring.
 func (e *TextEditor) Selection() string {
 	a, b := e.selection()
 	r := []rune(e.Text)
@@ -60,6 +62,7 @@ func (e *TextEditor) Selection() string {
 	return string(r[a:b])
 }
 
+// SelectAll selects the entire text buffer.
 func (e *TextEditor) SelectAll() { e.Anchor = 0; e.Caret = utf8.RuneCountInString(e.Text) }
 
 func (e *TextEditor) moveRunes(r []rune, to int, extend bool) {
@@ -70,10 +73,12 @@ func (e *TextEditor) moveRunes(r []rune, to int, extend bool) {
 	}
 }
 
+// Move moves [TextEditor.Caret] to rune offset to (snapped to the nearest grapheme), optionally extending the selection.
 func (e *TextEditor) Move(to int, extend bool) {
 	e.moveRunes([]rune(e.Text), to, extend)
 }
 
+// Step moves the caret left (direction < 0) or right by one grapheme or word, optionally extending the selection.
 func (e *TextEditor) Step(direction int, word, extend bool) {
 	r := []rune(e.Text)
 	if !extend && e.Caret != e.Anchor && !word {
@@ -122,10 +127,12 @@ func (e *TextEditor) replaceRunes(r []rune, value string) bool {
 	return true
 }
 
+// Replace replaces the active selection with value, recording an undo snapshot, and returns true if the text changed.
 func (e *TextEditor) Replace(value string) bool {
 	return e.replaceRunes([]rune(e.Text), value)
 }
 
+// Delete removes the active selection or the adjacent grapheme/word and returns true if the text changed.
 func (e *TextEditor) Delete(backward, word bool) bool {
 	r := []rune(e.Text)
 	if e.Caret == e.Anchor {
@@ -194,7 +201,10 @@ func (e *TextEditor) trimByteBudget() {
 	}
 }
 
+// Undo restores the previous edit snapshot, returning false if the undo stack is empty.
 func (e *TextEditor) Undo() bool { return e.restore(&e.undo, &e.redo) }
+
+// Redo reapplies the most recently undone edit snapshot, returning false if the redo stack is empty.
 func (e *TextEditor) Redo() bool { return e.restore(&e.redo, &e.undo) }
 func (e *TextEditor) restore(from, to *[]editSnapshot) bool {
 	if len(*from) == 0 {
@@ -218,6 +228,7 @@ func (e *TextEditor) restore(from, to *[]editSnapshot) bool {
 	return true
 }
 
+// CommitComposition clears [TextEditor.Preedit] and inserts value at the active selection.
 func (e *TextEditor) CommitComposition(value string) bool {
 	e.Preedit = ""
 	return e.Replace(value)

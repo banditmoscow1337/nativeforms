@@ -5,6 +5,7 @@ package core
 // relying on RGB heuristics.
 type ThemeColorRole uint8
 
+// Semantic [ThemeColorRole] slots mapped by [Theme.ColorForRole].
 const (
 	ThemeRoleNone ThemeColorRole = iota
 	ThemeRolePanel
@@ -50,23 +51,58 @@ func (t Theme) ColorForRole(role ThemeColorRole) (Color, bool) {
 	}
 }
 
-func (state *State) Parent() Component     { return state.parent }
-func (state *State) Bounds() Rect          { return state.rect }
-func (state *State) Visible() bool         { return !state.hidden }
-func (state *State) Enabled() bool         { return !state.disabled }
-func (state *State) Focusable() bool       { return state.focusable }
-func (state *State) Hovered() bool         { return state.hovered }
-func (state *State) Pressed() bool         { return state.pressed }
-func (state *State) Focused() bool         { return state.focused }
-func (state *State) Clipped() bool         { return state.clip }
-func (state *State) Frameless() bool       { return state.frameless }
+// Parent returns the parent [Component], or nil for root and detached nodes.
+func (state *State) Parent() Component { return state.parent }
+
+// Bounds returns the component's last arranged rectangle in logical pixels.
+func (state *State) Bounds() Rect { return state.rect }
+
+// Visible reports whether the component participates in layout, painting, and input.
+func (state *State) Visible() bool { return !state.hidden }
+
+// Enabled reports whether the component accepts user interaction.
+func (state *State) Enabled() bool { return !state.disabled }
+
+// Focusable reports whether the component can receive keyboard focus.
+func (state *State) Focusable() bool { return state.focusable }
+
+// Hovered reports whether the pointer is currently over the component.
+func (state *State) Hovered() bool { return state.hovered }
+
+// Pressed reports whether the primary pointer button is currently pressed on the component.
+func (state *State) Pressed() bool { return state.pressed }
+
+// Focused reports whether the component currently holds keyboard focus.
+func (state *State) Focused() bool { return state.focused }
+
+// Clipped reports whether painting and hit-testing of children are clipped to [State.Bounds].
+func (state *State) Clipped() bool { return state.clip }
+
+// Frameless reports whether the component suppresses its default border and background chrome.
+func (state *State) Frameless() bool { return state.frameless }
+
+// CornerRadius returns the explicit corner rounding radius in logical pixels.
 func (state *State) CornerRadius() float32 { return state.cornerRadius }
-func (state *State) AutoSize() bool        { return state.autoSize }
-func (state *State) Flex() float32         { return state.flex }
-func (state *State) Margin() Insets        { return state.margin }
-func (state *State) PreferredSize() Vec2   { return state.preferred }
-func (state *State) MinimumSize() Vec2     { return state.minimum }
-func (state *State) MaximumSize() Vec2     { return state.maximum }
+
+// AutoSize reports whether the component automatically sizes itself to fit its text.
+func (state *State) AutoSize() bool { return state.autoSize }
+
+// Flex returns the flex grow factor used by flex containers.
+func (state *State) Flex() float32 { return state.flex }
+
+// Margin returns the outer spacing around the component.
+func (state *State) Margin() Insets { return state.margin }
+
+// PreferredSize returns the explicit preferred dimensions (zero axes use natural size).
+func (state *State) PreferredSize() Vec2 { return state.preferred }
+
+// MinimumSize returns the minimum size enforced during measurement.
+func (state *State) MinimumSize() Vec2 { return state.minimum }
+
+// MaximumSize returns the maximum size enforced during measurement (zero axes are unbounded).
+func (state *State) MaximumSize() Vec2 { return state.maximum }
+
+// Theme returns the component's applied [Theme], or [DefaultTheme] if none was applied.
 func (state *State) Theme() Theme {
 	if state.themed {
 		return state.theme
@@ -74,6 +110,8 @@ func (state *State) Theme() Theme {
 	return DefaultTheme()
 }
 
+// EffectiveCornerRadius returns the resolved corner radius, preferring the
+// component's own radius, then theme, then the state's applied theme.
 func (state *State) EffectiveCornerRadius(theme *Theme) float32 {
 	if state.cornerRadius > 0 {
 		return state.cornerRadius
@@ -87,6 +125,8 @@ func (state *State) EffectiveCornerRadius(theme *Theme) float32 {
 	return 0
 }
 
+// SetVisible toggles visibility, clearing subtree interaction when hiding and
+// invalidating layout.
 func (state *State) SetVisible(visible bool) {
 	if state.hidden == !visible {
 		return
@@ -98,6 +138,8 @@ func (state *State) SetVisible(visible bool) {
 	state.InvalidateLayout()
 }
 
+// SetEnabled toggles interactivity, clearing subtree interaction when disabling
+// and invalidating paint.
 func (state *State) SetEnabled(enabled bool) {
 	if state.disabled == !enabled {
 		return
@@ -109,6 +151,8 @@ func (state *State) SetEnabled(enabled bool) {
 	state.InvalidatePaint()
 }
 
+// SetFocusable controls whether the component can receive keyboard focus,
+// clearing focus if disabled while focused, and invalidating paint.
 func (state *State) SetFocusable(focusable bool) {
 	state.focusable = focusable
 	if !focusable && state.manager != nil && SameComponent(state.owner, state.manager.focused) {
@@ -117,8 +161,10 @@ func (state *State) SetFocusable(focusable bool) {
 	state.InvalidatePaint()
 }
 
+// SetClip enables or disables clipping children to [State.Bounds] and invalidates paint.
 func (state *State) SetClip(clip bool) { state.clip = clip; state.InvalidatePaint() }
 
+// SetFrameless toggles frameless rendering and invalidates paint.
 func (state *State) SetFrameless(frameless bool) {
 	if state.frameless == frameless {
 		return
@@ -180,19 +226,23 @@ func (state *State) SizeToText() Vec2 {
 	return desired
 }
 
+// SetFlex sets the non-negative flex grow factor and invalidates layout.
 func (state *State) SetFlex(flex float32) { state.flex = MaxFloat32(0, flex); state.InvalidateLayout() }
 
+// SetFlexBasis sets the non-negative flex basis size and invalidates layout.
 func (state *State) SetFlexBasis(basis float32) {
 	state.basis = MaxFloat32(0, basis)
 	state.InvalidateLayout()
 }
 
+// SetFlexShrink sets the non-negative flex shrink factor and invalidates layout.
 func (state *State) SetFlexShrink(shrink float32) {
 	state.shrink = MaxFloat32(0, shrink)
 	state.shrinkSet = true
 	state.InvalidateLayout()
 }
 
+// SetMargin sets the outer spacing around the component and invalidates layout.
 func (state *State) SetMargin(margin Insets) { state.margin = margin; state.InvalidateLayout() }
 
 // SetHitPadding expands the component's pointer hit-test region beyond its visual Bounds.
@@ -207,15 +257,31 @@ func (state *State) SetMinHitSize(size Vec2) {
 }
 
 // MinHitSize returns the minimum pointer hit-test size enforced by HitBounds.
-func (state *State) MinHitSize() Vec2                    { return state.minHitSize }
-func (state *State) SetOffset(offset Vec2)               { state.offset = offset; state.InvalidateLayout() }
-func (state *State) SetAnchor(anchor Anchor)             { state.anchor = anchor; state.InvalidateLayout() }
-func (state *State) SetPreferredSize(size Vec2)          { state.preferred = size; state.InvalidateLayout() }
-func (state *State) SetMinimumSize(size Vec2)            { state.minimum = size; state.InvalidateLayout() }
-func (state *State) SetMaximumSize(size Vec2)            { state.maximum = size; state.InvalidateLayout() }
+func (state *State) MinHitSize() Vec2 { return state.minHitSize }
+
+// SetOffset sets the overlay position offset and invalidates layout.
+func (state *State) SetOffset(offset Vec2) { state.offset = offset; state.InvalidateLayout() }
+
+// SetAnchor sets the overlay [Anchor] alignment and invalidates layout.
+func (state *State) SetAnchor(anchor Anchor) { state.anchor = anchor; state.InvalidateLayout() }
+
+// SetPreferredSize sets the preferred component size and invalidates layout.
+func (state *State) SetPreferredSize(size Vec2) { state.preferred = size; state.InvalidateLayout() }
+
+// SetMinimumSize sets the minimum component size and invalidates layout.
+func (state *State) SetMinimumSize(size Vec2) { state.minimum = size; state.InvalidateLayout() }
+
+// SetMaximumSize sets the maximum component size and invalidates layout.
+func (state *State) SetMaximumSize(size Vec2) { state.maximum = size; state.InvalidateLayout() }
+
+// SetEventHandler installs a custom event interceptor run before default handling.
 func (state *State) SetEventHandler(fn func(Event) bool) { state.onEvent = fn }
-func (state *State) SetTooltip(text string)              { state.tooltip = text }
-func (state *State) Tooltip() string                     { return state.tooltip }
+
+// SetTooltip sets the hover tooltip text displayed for the component.
+func (state *State) SetTooltip(text string) { state.tooltip = text }
+
+// Tooltip returns the component's hover tooltip text.
+func (state *State) Tooltip() string { return state.tooltip }
 
 // HitBounds returns the effective pointer hit-test rectangle, expanding Bounds
 // by HitPadding and symmetrically enforcing MinHitSize (e.g., 44x44 dp on touch).
@@ -252,18 +318,21 @@ func (state *State) hasHitExpansion() bool {
 	return state.hitPadding != (Insets{}) || state.minHitSize.X > 0 || state.minHitSize.Y > 0
 }
 
+// InvalidateLayout marks the owning [Manager] as needing a layout pass.
 func (state *State) InvalidateLayout() {
 	if state.manager != nil {
 		state.manager.InvalidateLayout()
 	}
 }
 
+// InvalidatePaint marks the owning [Manager] as needing a repaint.
 func (state *State) InvalidatePaint() {
 	if state.manager != nil {
 		state.manager.InvalidatePaint()
 	}
 }
 
+// BindTree recursively binds component and its descendants to parent and manager.
 func BindTree(component Component, parent Component, manager *Manager) {
 	if component == nil {
 		return
@@ -282,6 +351,7 @@ func BindTree(component Component, parent Component, manager *Manager) {
 	}
 }
 
+// SameRGB reports whether a and b are both non-transparent with identical RGB channels.
 func SameRGB(a, b Color) bool {
 	return a.A > 0 && b.A > 0 && a.R == b.R && a.G == b.G && a.B == b.B
 }
@@ -290,6 +360,8 @@ func matchesThemeSlot(c, prev, dark, light Color) bool {
 	return SameRGB(c, prev) || SameRGB(c, dark) || SameRGB(c, light)
 }
 
+// InferPanelBackgroundRole matches bg against panel background slots in prev,
+// dark, and light themes, returning [ThemeRoleNone] if no slot matches.
 func InferPanelBackgroundRole(bg Color, prev, dark, light Theme) ThemeColorRole {
 	switch {
 	case matchesThemeSlot(bg, prev.Panel, dark.Panel, light.Panel):
@@ -307,6 +379,8 @@ func InferPanelBackgroundRole(bg Color, prev, dark, light Theme) ThemeColorRole 
 	}
 }
 
+// InferBorderRole matches bd against border and accent slots in prev, dark,
+// and light themes, returning [ThemeRoleNone] if no slot matches.
 func InferBorderRole(bd Color, prev, dark, light Theme) ThemeColorRole {
 	switch {
 	case matchesThemeSlot(bd, prev.Border, dark.Border, light.Border):
@@ -323,6 +397,8 @@ type ThemeApplier interface {
 	ApplyTheme(prev, next Theme)
 }
 
+// ApplyTheme recursively applies theme to component and its descendants,
+// invoking [ThemeApplier.ApplyTheme] on widgets that implement it.
 func ApplyTheme(component Component, theme Theme) {
 	if component == nil {
 		return
@@ -342,6 +418,8 @@ func ApplyTheme(component Component, theme Theme) {
 	}
 }
 
+// MeasureWithState applies state's preferred, minimum, and maximum size hints
+// to desired and clamps the result with constraints.
 func MeasureWithState(state *State, desired Vec2, constraints Constraints) Vec2 {
 	if !state.autoSize {
 		if state.preferred.X > 0 {

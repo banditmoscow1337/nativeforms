@@ -56,6 +56,8 @@ type coreTextShaper struct {
 	contextRelease func(uintptr)
 }
 
+// EnableCoreText loads CoreText and CoreGraphics via purego and installs the
+// macOS CoreText text shaper as the process-wide [font.TextShaper].
 func EnableCoreText() error {
 	if err := loadAppKit(); err != nil {
 		return err

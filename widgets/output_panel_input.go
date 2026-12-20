@@ -153,6 +153,9 @@ func (p *OutputPanel) buildContextMenu(x, y float32) []core.MenuItem {
 	return items
 }
 
+// Handle processes touch, pointer, scrollbar, context-menu, IME, clipboard,
+// and keyboard events, including terminal prompt editing and command history
+// when [OutputPanel.TerminalMode] is enabled. Handle implements [core.Component].
 func (p *OutputPanel) Handle(event core.Event) bool {
 	if consumed, suppressTap := p.touch.HandleTouch(p, p.Manager(), event, p.maxScrollX() > 0.5, p.maxScrollY() > 0.5, p.applyTouchScroll); consumed || suppressTap {
 		p.selecting = false
@@ -446,6 +449,10 @@ func (p *OutputPanel) TextInputSnapshot(maxBytes int) (core.TextInputState, bool
 	}, true
 }
 
+// ReplaceTextRange replaces the UTF-8 byte range [start, end) in
+// [OutputPanel.InputText] with value and scrolls to the end when
+// [OutputPanel.TerminalMode] is enabled. It returns false when terminal mode
+// is disabled or value is not valid UTF-8, and implements [core.TextInputClient].
 func (p *OutputPanel) ReplaceTextRange(start, end int, value string) bool {
 	if !p.TerminalMode || !utf8.ValidString(value) {
 		return false
@@ -458,6 +465,9 @@ func (p *OutputPanel) ReplaceTextRange(start, end int, value string) bool {
 	return true
 }
 
+// SelectTextRange moves [OutputPanel.InputCaret] to the end of the UTF-8 byte
+// range [start, end) and invalidates paint when [OutputPanel.TerminalMode] is
+// enabled. It implements [core.TextInputClient].
 func (p *OutputPanel) SelectTextRange(start, end int) bool {
 	if !p.TerminalMode {
 		return false
@@ -468,6 +478,8 @@ func (p *OutputPanel) SelectTextRange(start, end int) bool {
 	return true
 }
 
+// CaretRect returns the terminal prompt caret rectangle in window coordinates.
+// It implements [core.TextInputClient].
 func (p *OutputPanel) CaretRect() core.Rect {
 	view := p.contentRect()
 	h := p.visualLineHeight()
@@ -480,6 +492,14 @@ func (p *OutputPanel) CaretRect() core.Rect {
 	return core.Rect{X: cx, Y: cy, W: 2, H: h}
 }
 
+// TextInputComposing reports whether an IME composition session is active on
+// the terminal prompt. It implements [core.TextInputClient].
 func (p *OutputPanel) TextInputComposing() bool { return p.composing }
-func (p *OutputPanel) ResetCaretBlink()         { p.caretVisible = true; p.InvalidatePaint() }
-func (p *OutputPanel) BlinkCaret()              { p.caretVisible = !p.caretVisible; p.InvalidatePaint() }
+
+// ResetCaretBlink makes the terminal prompt caret immediately visible and
+// invalidates paint. It implements [core.TextInputClient].
+func (p *OutputPanel) ResetCaretBlink() { p.caretVisible = true; p.InvalidatePaint() }
+
+// BlinkCaret toggles the terminal prompt caret visibility and invalidates
+// paint. It implements [core.TextInputClient].
+func (p *OutputPanel) BlinkCaret() { p.caretVisible = !p.caretVisible; p.InvalidatePaint() }

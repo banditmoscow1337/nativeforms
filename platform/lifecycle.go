@@ -6,11 +6,12 @@ import "sync"
 // close button). A programmatic Window.Close always destroys the window.
 type CloseAction uint8
 
+// Actions returned from a window's OnCloseRequest callback.
 const (
-	CloseWindow CloseAction = iota
-	HideWindow
-	QuitApp
-	CancelClose
+	CloseWindow CloseAction = iota // Destroy the requested window.
+	HideWindow                     // Hide the window without destroying it.
+	QuitApp                        // Terminate the application event loop.
+	CancelClose                    // Ignore the close request and keep the window open.
 )
 
 // AppQueue serializes application callbacks on the UI goroutine. A native
@@ -23,6 +24,8 @@ type AppQueue struct {
 	quitting bool
 }
 
+// SetWake installs the native event-loop wakeup callback and invokes it
+// immediately if work or quit is pending. It is safe for concurrent use.
 func (q *AppQueue) SetWake(wake func()) {
 	q.mu.Lock()
 	q.wake = wake
@@ -33,6 +36,9 @@ func (q *AppQueue) SetWake(wake func()) {
 	}
 }
 
+// Post enqueues fn for execution on the UI goroutine and wakes the event loop.
+// Nil callbacks and posts after [AppQueue.Quit] are ignored. It is safe for
+// concurrent use.
 func (q *AppQueue) Post(fn func()) {
 	if fn == nil {
 		return
@@ -50,6 +56,8 @@ func (q *AppQueue) Post(fn func()) {
 	}
 }
 
+// HasPending reports whether callbacks or a quit request are queued. It is
+// safe for concurrent use.
 func (q *AppQueue) HasPending() bool {
 	q.mu.Lock()
 	has := len(q.pending) != 0 || q.quitting
@@ -57,6 +65,8 @@ func (q *AppQueue) HasPending() bool {
 	return has
 }
 
+// Drain runs all currently queued callbacks in FIFO order on the UI goroutine
+// and reports whether [AppQueue.Quit] has been requested.
 func (q *AppQueue) Drain() bool {
 	q.mu.Lock()
 	pending := q.pending
@@ -78,6 +88,8 @@ func (q *AppQueue) Drain() bool {
 	return quitting
 }
 
+// Quit marks the queue as shutting down, discards pending callbacks, and wakes
+// the event loop. It is safe for concurrent use.
 func (q *AppQueue) Quit() {
 	q.mu.Lock()
 	if q.quitting {
@@ -93,6 +105,8 @@ func (q *AppQueue) Quit() {
 	}
 }
 
+// Quitting reports whether [AppQueue.Quit] has been called. It is safe for
+// concurrent use.
 func (q *AppQueue) Quitting() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()

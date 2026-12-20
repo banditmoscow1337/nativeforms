@@ -14,6 +14,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/software"
 )
 
+// Run starts a single-window Linux [App] loop for w and returns when the window closes.
 func (w *X11Window) Run() error {
 	a := NewApp()
 	a.autoQuit = true

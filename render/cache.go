@@ -39,6 +39,8 @@ type TextureCache struct {
 	current       uint64
 }
 
+// NewTextureCache creates a [TextureCache] with the given resident memory
+// budget in bytes (clamped to >= 0).
 func NewTextureCache(budgetBytes int64) *TextureCache {
 	if budgetBytes < 0 {
 		budgetBytes = 0
@@ -46,8 +48,12 @@ func NewTextureCache(budgetBytes int64) *TextureCache {
 	return &TextureCache{budget: budgetBytes, generation: 1, entries: make(map[TextureKey]*resident)}
 }
 
+// Generation returns the current device generation, incremented on each
+// [TextureCache.DeviceLost].
 func (cache *TextureCache) Generation() uint64 { return cache.generation }
 
+// PendingRetirements returns the number of evicted GPU handles waiting for
+// [TextureCache.Collect].
 func (cache *TextureCache) PendingRetirements() int { return len(cache.retired) }
 
 func (cache *TextureCache) insertFront(e *resident) {
@@ -91,6 +97,8 @@ func (cache *TextureCache) Trim(serial uint64) {
 	cache.evict()
 }
 
+// Request looks up key for frame serial, returning its GPU handle if resident
+// or queueing an upload from source otherwise.
 func (cache *TextureCache) Request(key TextureKey, source image.Image, serial uint64) (uint32, bool) {
 	if source == nil {
 		return 0, false

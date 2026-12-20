@@ -29,6 +29,7 @@ type ScrollPanel struct {
 
 var _ core.TouchInterceptor = (*ScrollPanel)(nil)
 
+// EstimateCommandCount returns a rough paint command estimate for the scroll container.
 func (p *ScrollPanel) EstimateCommandCount() (int, bool) { return 512, false }
 
 // NewScrollPanel creates a [ScrollPanel] wrapping content.
@@ -83,6 +84,7 @@ func (p *ScrollPanel) contentSize(view core.Rect) core.Vec2 {
 	return res
 }
 
+// Measure computes the scroll panel size from its content under c; implements [core.Component].
 func (p *ScrollPanel) Measure(c core.Constraints) core.Vec2 {
 	if p.Content == nil {
 		return p.State.Measure(c)
@@ -92,6 +94,7 @@ func (p *ScrollPanel) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&p.State, size, c)
 }
 
+// Arrange clamps scroll offsets and positions [ScrollPanel.Content] within r; implements [core.Component].
 func (p *ScrollPanel) Arrange(r core.Rect) {
 	p.SetBounds(r)
 	if p.Content == nil {
@@ -156,11 +159,13 @@ func (p *ScrollPanel) applyTouchScroll(dx, dy float32) (movedX, movedY bool) {
 	return p.OffsetX != beforeX, p.Offset != beforeY
 }
 
+// InterceptTouch intercepts touch drag gestures for scrolling; implements [core.TouchInterceptor].
 func (p *ScrollPanel) InterceptTouch(event core.Event) bool {
 	canX, canY := p.canTouchScroll()
 	return p.touch.InterceptTouch(p, p.Manager(), event, canX, canY, p.applyTouchScroll)
 }
 
+// ScrollBy scrolls by (dx, dy) pixels, returning any unconsumed remainder.
 func (p *ScrollPanel) ScrollBy(dx, dy float32) core.Vec2 {
 	if dx == 0 && dy == 0 {
 		return core.Vec2{}
@@ -172,6 +177,7 @@ func (p *ScrollPanel) ScrollBy(dx, dy float32) core.Vec2 {
 	return rem
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (p *ScrollPanel) StepSmoothScroll(dt float64) bool {
 	animating := false
 	if p.smoothScrolling {
@@ -201,6 +207,7 @@ func (p *ScrollPanel) StepSmoothScroll(dt float64) bool {
 	return animating || touchAnim
 }
 
+// Scroll scrolls vertically by pixels.
 func (p *ScrollPanel) Scroll(pixels float32) { p.ScrollBy(0, pixels) }
 
 func (p *ScrollPanel) imeBottomOverlap(bounds core.Rect) float32 {
@@ -224,6 +231,7 @@ func (p *ScrollPanel) imeBottomOverlap(bounds core.Rect) float32 {
 	return core.MinFloat32(bounds.H, overlap)
 }
 
+// ScrollIntoView scrolls the minimal amount needed to make descendant target visible, returning true if the offset changed.
 func (p *ScrollPanel) ScrollIntoView(target core.Component) bool {
 	if target == nil || core.SameComponent(p, target) || !core.ContainsComponent(p, target) {
 		return false
@@ -253,6 +261,7 @@ func (p *ScrollPanel) ScrollIntoView(target core.Component) bool {
 	return beforeX != p.OffsetX || beforeY != p.Offset
 }
 
+// PaintOverlay draws horizontal and vertical scrollbar thumbs above the content.
 func (p *ScrollPanel) PaintOverlay(c *core.Canvas) {
 	if p.touch.TouchMode() {
 		p.touch.PaintScrollbars(c, p.Bounds(), p.OffsetX, p.width, p.Offset, p.height+p.imeBottomOverlap(p.Bounds()))
@@ -273,6 +282,7 @@ func (p *ScrollPanel) PaintOverlay(c *core.Canvas) {
 	}
 }
 
+// Handle processes wheel, touch, and scrollbar-drag scrolling events; implements [core.Component].
 func (p *ScrollPanel) Handle(event core.Event) bool {
 	canX, canY := p.canTouchScroll()
 	if consumed, _ := p.touch.HandleTouch(p, p.Manager(), event, canX, canY, p.applyTouchScroll); consumed {

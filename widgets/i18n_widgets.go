@@ -6,11 +6,13 @@ import (
 	"github.com/banditmoscow1337/nativeforms/core"
 )
 
+// EnableLocaleWrap enables word wrapping on [Label] for [core.LocaleSizeWrapHeight].
 func (w *Label) EnableLocaleWrap() {
 	w.Wrap = true
 	w.cachedMode = 0
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Label].
 func (w *Label) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -22,6 +24,7 @@ func (w *Label) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Button].
 func (w *Button) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -38,6 +41,7 @@ func (w *Button) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return desired
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Toggle].
 func (w *Toggle) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -50,6 +54,7 @@ func (w *Toggle) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Checkbox].
 func (w *Checkbox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -62,6 +67,7 @@ func (w *Checkbox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Badge].
 func (w *Badge) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -71,6 +77,7 @@ func (w *Badge) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return core.Vec2{X: core.MaxFloat32(h, sz.X+16), Y: h}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Hyperlink].
 func (w *Hyperlink) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -80,6 +87,7 @@ func (w *Hyperlink) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return core.Vec2{X: sz.X + 8, Y: core.MaxFloat32(sz.Y+8, theme.FontSize*1.4)}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [SpinBox].
 func (w *SpinBox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -93,6 +101,7 @@ func (w *SpinBox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return core.Vec2{X: core.MaxFloat32(120, sz.X+16+valW+btnW*2+28), Y: height}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [Slider].
 func (w *Slider) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -107,6 +116,7 @@ func (w *Slider) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [ColorPicker].
 func (w *ColorPicker) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	if w.TextKey() == "" {
 		return w.MeasureTextSize()
@@ -119,12 +129,14 @@ func (w *ColorPicker) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 
 	return core.Vec2{X: base.X + deltaX, Y: base.Y}
 }
 
+// ApplyLocale implements [core.Localizable] for [Collapsible].
 func (w *Collapsible) ApplyLocale(lm *core.LanguageManager) {
 	if w.TextKey() != "" {
 		w.SetTitle(lm.Tr(w.TextKey()))
 	}
 }
 
+// ApplyLocale implements [core.Localizable] for [TextField].
 func (w *TextField) ApplyLocale(lm *core.LanguageManager) {
 	if w.TextKey() != "" {
 		w.SetText(lm.Tr(w.TextKey()))
@@ -134,6 +146,7 @@ func (w *TextField) ApplyLocale(lm *core.LanguageManager) {
 	}
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [TextField].
 func (w *TextField) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	var maxW float32
 	spec := w.fontSpec()
@@ -152,10 +165,12 @@ func (w *TextField) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	}
 }
 
+// ApplyLocale implements [core.Localizable] for [RadioGroup].
 func (w *RadioGroup) ApplyLocale(lm *core.LanguageManager) {
 	translateRadioOptions(w.Options, lm)
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [RadioGroup].
 func (w *RadioGroup) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	theme := w.Theme()
 	spec := font.Spec{Size: theme.FontSize}
@@ -171,10 +186,12 @@ func (w *RadioGroup) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return core.Vec2{X: maxOptW, Y: float32(len(w.Options)) * theme.ControlHeight}
 }
 
+// ApplyLocale implements [core.Localizable] for [SegmentedControl].
 func (w *SegmentedControl) ApplyLocale(lm *core.LanguageManager) {
 	translateRadioOptions(w.Options, lm)
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [SegmentedControl].
 func (w *SegmentedControl) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	theme := w.Theme()
 	spec := font.Spec{Size: theme.FontSize}
@@ -187,10 +204,12 @@ func (w *SegmentedControl) MeasureLocaleEnvelope(lm *core.LanguageManager) core.
 	return core.Vec2{X: totalW, Y: core.MaxFloat32(34, theme.ControlHeight)}
 }
 
+// ApplyLocale implements [core.Localizable] for [ComboBox].
 func (w *ComboBox) ApplyLocale(lm *core.LanguageManager) {
 	translateRadioOptions(w.Options, lm)
 }
 
+// MeasureLocaleEnvelope implements [core.MeasureEnvelopeProvider] for [ComboBox].
 func (w *ComboBox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	theme := w.Theme()
 	spec := font.Spec{Size: theme.FontSize}
@@ -206,6 +225,7 @@ func (w *ComboBox) MeasureLocaleEnvelope(lm *core.LanguageManager) core.Vec2 {
 	return core.Vec2{X: maxOptW, Y: theme.ControlHeight}
 }
 
+// ApplyLocale implements [core.Localizable] for [MenuBar].
 func (w *MenuBar) ApplyLocale(lm *core.LanguageManager) {
 	for i := range w.Menus {
 		if w.Menus[i].LabelKey != "" {
@@ -215,6 +235,7 @@ func (w *MenuBar) ApplyLocale(lm *core.LanguageManager) {
 	}
 }
 
+// ApplyLocale implements [core.Localizable] for [Toolbar].
 func (w *Toolbar) ApplyLocale(lm *core.LanguageManager) {
 	for i := range w.Items {
 		if w.Items[i].LabelKey != "" {
@@ -226,6 +247,7 @@ func (w *Toolbar) ApplyLocale(lm *core.LanguageManager) {
 	}
 }
 
+// ApplyLocale implements [core.Localizable] for [Tabs].
 func (w *Tabs) ApplyLocale(lm *core.LanguageManager) {
 	for i := range w.Tabs {
 		if w.Tabs[i].TitleKey != "" {

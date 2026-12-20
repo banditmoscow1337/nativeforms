@@ -21,6 +21,8 @@ interface NativeFormsBridge {
     fun onDeleteSurrounding(beforeLength: Int, afterLength: Int)
     fun onSetSelection(start: Int, end: Int)
     fun onFileDialogResult(requestId: Int, path: String, errMsg: String)
+    fun onDeepLink(uri: String)
+    fun onLifecycle(state: Int)
     fun getTextBeforeCursor(maxLen: Int): String
     fun getTextAfterCursor(maxLen: Int): String
     fun getSelectedText(): String
@@ -44,6 +46,10 @@ interface NativeFormsBridge {
         const val FILE_DIALOG_OPEN_FILE = 0
         const val FILE_DIALOG_OPEN_FOLDER = 1
         const val FILE_DIALOG_SAVE_FILE = 2
+
+        const val LIFECYCLE_RESUMED = 0
+        const val LIFECYCLE_PAUSED = 1
+        const val LIFECYCLE_TIMEZONE_CHANGED = 2
     }
 }
 
@@ -58,5 +64,7 @@ interface NativeFormsHost {
     fun clipboardWrite(text: String)
     fun haptic(kind: Int)
     fun openFileDialog(requestId: Int, mode: Int, defaultName: String)
+    @Throws(Exception::class)
+    fun openExternal(uriOrPath: String, mimeType: String)
     fun shapeText(text: String, size: Float, scale: Float): ByteArray?
 }

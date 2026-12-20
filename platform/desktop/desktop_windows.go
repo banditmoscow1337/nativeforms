@@ -4,6 +4,8 @@ package desktop
 
 import (
 	"fmt"
+	"os/exec"
+	"strings"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
 	"github.com/banditmoscow1337/nativeforms/platform"
@@ -44,4 +46,12 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 			return platform.CloseWindow
 		},
 	}), nil
+}
+
+func openExternal(pathOrURL string) error {
+	target := strings.TrimSpace(pathOrURL)
+	if target == "" {
+		return fmt.Errorf("desktop: empty path or URL")
+	}
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
 }

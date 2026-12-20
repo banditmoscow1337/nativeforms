@@ -1,11 +1,6 @@
 package core
 
-import (
-	"fmt"
-	"time"
-
-	"github.com/banditmoscow1337/nativeforms/font"
-)
+import "github.com/banditmoscow1337/nativeforms/font"
 
 // PopupID uniquely identifies an open popup layer in a [Manager].
 type PopupID uint64
@@ -22,23 +17,66 @@ type PopupOptions struct {
 	OnKeyDown func(Event) bool
 }
 
+// PopoverSide selects the preferred placement side relative to an anchor rect
+// for popovers opened via [Manager.OpenAnchoredPopover].
+type PopoverSide uint8
+
+// Preferred placement sides for [PopoverOptions.PreferredSide].
+const (
+	PopoverSideAuto PopoverSide = iota
+	PopoverSideBottom
+	PopoverSideTop
+	PopoverSideRight
+	PopoverSideLeft
+)
+
+// PopoverOptions configures an anchored popover opened via
+// [Manager.OpenAnchoredPopover].
+type PopoverOptions struct {
+	// Anchor returns the anchor rectangle in viewport coordinates.
+	// Evaluated on every layout pass so the popover tracks moving anchors.
+	Anchor func() Rect
+	// PreferredSide selects the preferred side relative to Anchor.
+	// PopoverSideAuto tries Bottom, Top, Right, Left in order.
+	PreferredSide PopoverSide
+	// Offset is the gap in logical dp between the anchor edge and the popover.
+	Offset float32
+	// Size optionally constrains the popover width/height; zero dimensions are
+	// measured from content.
+	Size Vec2
+	// DismissOnOutsideClick closes the popover when the user clicks outside its
+	// laid-out bounds.
+	DismissOnOutsideClick bool
+	// AutoFocus moves keyboard and text input focus to the first focusable
+	// component inside content when the popover opens.
+	AutoFocus bool
+	// OnClose is an optional callback invoked after the popover closes.
+	OnClose func()
+}
+
 // CompactViewportWidth is the logical width breakpoint (in dp) below which
 // dialogs, combo boxes, and color pickers adapt into mobile bottom sheets.
 const CompactViewportWidth float32 = 600
 
 type popupEntry struct {
-	id             PopupID
-	content        Component
-	bounds         Rect
-	modal          bool
-	previous       Component
-	passive        bool
-	keepFocus      bool
-	owner          Component
-	anchor         func() Rect
-	anchorMode     Anchor
-	dismissOnScrim bool
-	onKeyDown      func(Event) bool
+	id                    PopupID
+	content               Component
+	bounds                Rect
+	resolvedBounds        Rect
+	modal                 bool
+	previous              Component
+	passive               bool
+	keepFocus             bool
+	anchoredPopover       bool
+	popoverSide           PopoverSide
+	popoverOffset         float32
+	dismissOnOutsideClick bool
+	onClose               func()
+	owner                 Component
+	anchor                func() Rect
+	anchorMode            Anchor
+	dismissOnScrim        bool
+	onKeyDown             func(Event) bool
 }
 
 // IsCompactViewport reports whether the laid-out viewport is narrower than
@@ -50,6 +88,8 @@ func (manager *Manager) IsCompactViewport() bool {
 	return w > 0 && float32(w) < CompactViewportWidth
 }
 
+// OpenPopup mounts content as a popup layer at bounds (modal or non-modal),
+// moves focus into it, and returns its [PopupID] (0 if content is nil).
 func (manager *Manager) OpenPopup(content Component, bounds Rect, modal bool) PopupID {
 	if content == nil {
 		return 0
@@ -119,6 +159,57 @@ func (manager *Manager) OpenUnfocusedPopup(content Component, options PopupOptio
 	return id
 }
 
+// OpenAnchoredPopover opens a non-modal popover anchored to opts.Anchor that
+// allows keyboard and text input focus inside content (such as TextField) and
+// automatically flips and clamps against all four viewport edges during layout.
+func (manager *Manager) OpenAnchoredPopover(content Component, opts PopoverOptions) PopupID {
+	if content == nil {
+		return 0
+	}
+	manager.CancelPointerCapture()
+	if manager.tooltipID != 0 {
+		manager.ClosePopup(manager.tooltipID)
+		manager.tooltipID = 0
+	}
+	manager.nextPopup++
+	id := manager.nextPopup
+	BindTree(content, nil, manager)
+	ApplyTheme(content, manager.theme)
+	if manager.lang != nil {
+		applyLocale(content, manager.lang)
+	}
+	offset := MaxFloat32(0, opts.Offset)
+	manager.mu.Lock()
+	manager.popups = append(manager.popups, popupEntry{
+		id:                    id,
+		content:               content,
+		bounds:                Rect{W: opts.Size.X, H: opts.Size.Y},
+		previous:              manager.focused,
+		anchoredPopover:       true,
+		anchor:                opts.Anchor,
+		popoverSide:           opts.PreferredSide,
+		popoverOffset:         offset,
+		dismissOnOutsideClick: opts.DismissOnOutsideClick,
+		onClose:               opts.OnClose,
+	})
+	manager.mu.Unlock()
+	if menu, ok := content.(*Menu); ok {
+		menu.popup = id
+	}
+	if opts.AutoFocus {
+		var stackFocus [16]Component
+		focusables := stackFocus[:0]
+		CollectFocusable(content, &focusables)
+		if len(focusables) > 0 {
+			manager.SetFocus(focusables[0])
+		}
+	}
+	manager.InvalidateLayout()
+	return id
+}
+
+// ClosePopup closes the popup identified by id, restores previous focus when
+// appropriate, invokes its close callback, and returns true if found.
 func (manager *Manager) ClosePopup(id PopupID) bool {
 	manager.mu.Lock()
 	idx := -1
@@ -152,10 +243,14 @@ func (manager *Manager) ClosePopup(id PopupID) bool {
 			manager.SetFocus(focusables[0])
 		}
 	}
+	if entry.onClose != nil {
+		entry.onClose()
+	}
 	manager.InvalidatePaint()
 	return true
 }
 
+// CloseTopPopup closes the topmost open popup, returning false when none are open.
 func (manager *Manager) CloseTopPopup() bool {
 	manager.mu.RLock()
 	if len(manager.popups) == 0 {
@@ -192,6 +287,7 @@ func (t *tooltipBox) Paint(canvas *Canvas) {
 	canvas.Text(t.text, r.Inset(Symmetric(16, 8)), theme.FontSize, TextLeft, theme.Text)
 }
 
+// IsPopupOpen reports whether popup id is currently open.
 func (manager *Manager) IsPopupOpen(id PopupID) bool {
 	if id == 0 {
 		return false
@@ -206,6 +302,7 @@ func (manager *Manager) IsPopupOpen(id PopupID) bool {
 	return false
 }
 
+// ShowTooltip displays a passive tooltip popup with text at bounds and returns its [PopupID].
 func (manager *Manager) ShowTooltip(text string, bounds Rect) PopupID {
 	box := newTooltipBox(text)
 	manager.nextPopup++
@@ -219,191 +316,8 @@ func (manager *Manager) ShowTooltip(text string, bounds Rect) PopupID {
 	return id
 }
 
-const (
-	bottomSheetHandleHeight     float32 = 24
-	bottomSheetDismissThreshold float32 = 64
-)
-
-type bottomSheetContainer struct {
-	State
-	content     Component
-	popupID     PopupID
-	dragOffsetY float32
-	dragging    bool
-	dragStartY  float32
-	pointerID   int32
-}
-
-var _ TouchInterceptor = (*bottomSheetContainer)(nil)
-
-func newBottomSheetContainer(content Component) *bottomSheetContainer {
-	s := &bottomSheetContainer{content: content}
-	s.Init(s)
-	s.Add(content)
-	return s
-}
-
-func (s *bottomSheetContainer) safeBottom() float32 {
-	if s.manager == nil {
-		return 0
-	}
-	return s.manager.SafeAreaInsets().Bottom
-}
-
-func (s *bottomSheetContainer) Measure(constraints Constraints) Vec2 {
-	safeB := s.safeBottom()
-	chrome := bottomSheetHandleHeight + safeB
-	childC := constraints
-	if childC.HasMaxY() {
-		childC.Max.Y = MaxFloat32(0, childC.Max.Y-chrome)
-		childC.Min.Y = MinFloat32(childC.Min.Y, childC.Max.Y)
-	}
-	size := Vec2{X: constraints.Max.X, Y: chrome}
-	if s.content != nil {
-		cs := s.content.Measure(childC)
-		size.X = MaxFloat32(size.X, cs.X)
-		size.Y = cs.Y + chrome
-	}
-	return constraints.Constrain(size)
-}
-
-func (s *bottomSheetContainer) Arrange(r Rect) {
-	s.SetBounds(r)
-	if s.content != nil {
-		safeB := s.safeBottom()
-		s.content.Arrange(Rect{
-			X: r.X,
-			Y: r.Y + bottomSheetHandleHeight,
-			W: r.W,
-			H: MaxFloat32(0, r.H-bottomSheetHandleHeight-safeB),
-		})
-	}
-}
-
-func (s *bottomSheetContainer) Paint(canvas *Canvas) {
-	if s.Bounds().Empty() {
-		return
-	}
-	theme := canvas.Theme()
-	r := s.Bounds()
-	radius := MaxFloat32(12, theme.CornerRadius)
-	bg := theme.PanelAlt
-	bg.A = 1
-	canvas.RoundedRect(r, radius, bg)
-	canvas.RoundedBorder(r, radius, 1, theme.Border)
-	// Top drag handle pill
-	pillW, pillH := float32(36), float32(4)
-	pill := Rect{X: r.X + (r.W-pillW)*0.5, Y: r.Y + (bottomSheetHandleHeight-pillH)*0.5, W: pillW, H: pillH}
-	canvas.RoundedRect(pill, 2, theme.MutedText.WithAlpha(0.55))
-}
-
-func (s *bottomSheetContainer) InterceptTouch(event Event) bool {
-	if event.PointerKind != PointerTouch {
-		return false
-	}
-	switch event.Type {
-	case PointerDown:
-		if event.Button == MouseLeft && s.Bounds().Contains(event.X, event.Y) {
-			s.dragStartY = event.Y
-			s.pointerID = event.PointerID
-		}
-	case PointerMove:
-		if event.PointerID == s.pointerID && !s.dragging {
-			dy := event.Y - s.dragStartY
-			if dy >= touchSlopDP && s.dragStartY <= s.Bounds().Y+bottomSheetHandleHeight+24 {
-				s.dragging = true
-				s.dragOffsetY = MaxFloat32(0, dy)
-				if s.manager != nil {
-					s.manager.CapturePointer(s, MouseLeft)
-				}
-				s.InvalidateLayout()
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *bottomSheetContainer) Handle(event Event) bool {
-	switch event.Type {
-	case PointerDown:
-		if event.Button == MouseLeft && s.Bounds().Contains(event.X, event.Y) && event.Y <= s.Bounds().Y+bottomSheetHandleHeight {
-			s.dragging = true
-			s.dragStartY = event.Y
-			s.pointerID = event.PointerID
-			s.dragOffsetY = 0
-			return true
-		}
-	case PointerMove:
-		if s.dragging {
-			s.dragOffsetY = MaxFloat32(0, event.Y-s.dragStartY)
-			s.InvalidateLayout()
-			return true
-		}
-	case PointerUp, PointerCancel:
-		if s.dragging {
-			dismiss := event.Type == PointerUp && s.dragOffsetY >= bottomSheetDismissThreshold
-			s.dragging = false
-			s.dragOffsetY = 0
-			if dismiss && s.manager != nil && s.popupID != 0 {
-				s.manager.ClosePopup(s.popupID)
-				return true
-			}
-			s.InvalidateLayout()
-			return true
-		}
-	}
-	return s.State.Handle(event)
-}
-
-// OpenBottomSheet opens content inside a modal bottom sheet anchored to the
-// bottom of the viewport with a dimmed scrim, swipe-down dismiss, scrim-tap
-// dismiss, and Back/Escape key dismissal.
-func (manager *Manager) OpenBottomSheet(content Component, maxHeight float32) PopupID {
-	if content == nil {
-		return 0
-	}
-	manager.CancelPointerCapture()
-	manager.setHovered(nil)
-	if manager.tooltipID != 0 {
-		manager.ClosePopup(manager.tooltipID)
-		manager.tooltipID = 0
-	}
-	sheet := newBottomSheetContainer(content)
-	manager.nextPopup++
-	id := manager.nextPopup
-	sheet.popupID = id
-	BindTree(sheet, nil, manager)
-	ApplyTheme(sheet, manager.theme)
-	if manager.lang != nil {
-		applyLocale(sheet, manager.lang)
-	}
-	manager.mu.Lock()
-	manager.popups = append(manager.popups, popupEntry{
-		id:             id,
-		content:        sheet,
-		bounds:         Rect{H: maxHeight},
-		modal:          true,
-		previous:       manager.focused,
-		anchorMode:     AnchorBottom,
-		dismissOnScrim: true,
-	})
-	manager.mu.Unlock()
-	if menu, ok := content.(*Menu); ok {
-		menu.popup = id
-	}
-	var stackFocus [16]Component
-	focusables := stackFocus[:0]
-	CollectFocusable(content, &focusables)
-	if len(focusables) > 0 {
-		manager.SetFocus(focusables[0])
-	} else {
-		manager.SetFocus(nil)
-	}
-	manager.InvalidateLayout()
-	return id
-}
-
+// OpenDialog opens content as a centered modal dialog, or as a bottom sheet on
+// compact viewports.
 func (manager *Manager) OpenDialog(content Component, width, height float32) PopupID {
 	if manager.IsCompactViewport() {
 		return manager.OpenBottomSheet(content, height)
@@ -436,6 +350,7 @@ func (manager *Manager) topInteractivePopup() *popupEntry {
 	return nil
 }
 
+// ContainsComponent reports whether target equals root or is a descendant of root.
 func ContainsComponent(root, target Component) bool {
 	if root == nil || target == nil {
 		return false
@@ -491,148 +406,4 @@ func (manager *Manager) popupHit(x, y float32) (Component, bool) {
 		}
 	}
 	return hitTest(manager.root, x, y), false
-}
-
-func (manager *Manager) layoutPopups(viewport Rect) {
-	for i := range manager.popups {
-		entry := &manager.popups[i]
-		if entry.anchorMode == AnchorBottom {
-			maxW := MaxFloat32(0, viewport.W)
-			maxH := MaxFloat32(0, viewport.H*0.85)
-			if entry.bounds.H > 0 {
-				maxH = MinFloat32(maxH, entry.bounds.H)
-			}
-			size := entry.content.Measure(Constraints{
-				Min:      Vec2{X: maxW},
-				Max:      Vec2{X: maxW, Y: maxH},
-				BoundedX: true,
-				BoundedY: true,
-			})
-			h := MinFloat32(maxH, MaxFloat32(0, size.Y))
-			dragY := float32(0)
-			if sheet, ok := entry.content.(*bottomSheetContainer); ok {
-				dragY = sheet.dragOffsetY
-			}
-			bounds := Rect{
-				X: viewport.X,
-				Y: viewport.Y + viewport.H - h + dragY,
-				W: maxW,
-				H: h,
-			}
-			entry.content.Arrange(bounds)
-			continue
-		}
-		bounds := entry.bounds
-		var anchor Rect
-		if entry.anchor != nil {
-			anchor = entry.anchor()
-			bounds.X, bounds.Y = anchor.X, anchor.Y+anchor.H
-		}
-		maxWidth := MaxFloat32(0, viewport.W)
-		maxHeight := MaxFloat32(0, viewport.H)
-		if bounds.W <= 0 || bounds.H <= 0 {
-			size := entry.content.Measure(Constraints{Max: Vec2{X: maxWidth, Y: maxHeight}, BoundedX: true, BoundedY: true})
-			if bounds.W <= 0 {
-				bounds.W = size.X
-			}
-			if bounds.H <= 0 {
-				bounds.H = size.Y
-			}
-		}
-		bounds.W = MinFloat32(maxWidth, MaxFloat32(0, bounds.W))
-		bounds.H = MinFloat32(maxHeight, MaxFloat32(0, bounds.H))
-		if entry.anchor != nil && bounds.Y+bounds.H > viewport.Y+viewport.H &&
-			anchor.Y-bounds.H >= viewport.Y {
-			bounds.Y = anchor.Y - bounds.H
-		}
-		bounds.X = ClampFloat32(bounds.X, viewport.X, viewport.X+viewport.W-bounds.W)
-		bounds.Y = ClampFloat32(bounds.Y, viewport.Y, viewport.Y+viewport.H-bounds.H)
-		entry.content.Arrange(bounds)
-	}
-}
-
-func (manager *Manager) Notify(text string, duration ...time.Duration) {
-	if text == "" {
-		return
-	}
-	lifetime := 2500 * time.Millisecond
-	if len(duration) > 0 {
-		lifetime = duration[0]
-	}
-	if lifetime <= 0 {
-		return
-	}
-	deadline := manager.Now().Add(lifetime)
-	manager.notificationMu.Lock()
-	if count := len(manager.notifications); count > 0 && manager.notifications[count-1].text == text {
-		manager.notifications[count-1].deadline = deadline
-		manager.notificationMu.Unlock()
-		manager.InvalidatePaint()
-		return
-	}
-	manager.notifications = append(manager.notifications, notification{text: text, deadline: deadline})
-	if len(manager.notifications) > 4 {
-		manager.notifications = manager.notifications[len(manager.notifications)-4:]
-	}
-	manager.notificationMu.Unlock()
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) Notifyf(format string, args ...any) {
-	manager.Notify(fmt.Sprintf(format, args...))
-}
-
-func (manager *Manager) ShowMessage(format string, args ...any) {
-	if len(args) == 1 {
-		var seconds float64
-		switch value := args[0].(type) {
-		case float64:
-			seconds = value
-		case float32:
-			seconds = float64(value)
-		case int:
-			seconds = float64(value)
-		case int32:
-			seconds = float64(value)
-		default:
-			manager.Notifyf(format, args...)
-			return
-		}
-		manager.Notify(format, time.Duration(seconds*float64(time.Second)))
-		return
-	}
-	manager.Notifyf(format, args...)
-}
-
-func (manager *Manager) ClearNotifications() {
-	manager.notificationMu.Lock()
-	manager.notifications = manager.notifications[:0]
-	manager.notificationMu.Unlock()
-	manager.InvalidatePaint()
-}
-
-func (manager *Manager) paintNotifications(canvas *Canvas, viewport Rect, now time.Time) {
-	manager.notificationMu.Lock()
-	active := manager.notifications[:0]
-	for _, item := range manager.notifications {
-		if now.Before(item.deadline) {
-			active = append(active, item)
-		}
-	}
-	manager.notifications = active
-	var items [4]notification
-	count := copy(items[:], active)
-	manager.notificationMu.Unlock()
-
-	y := float32(32)
-	radius := canvas.theme.CornerRadius
-	for _, item := range items[:count] {
-		textSize := canvas.MeasureText(item.text, font.Spec{Size: canvas.theme.FontSize})
-		width := MinFloat32(viewport.W-32, MaxFloat32(220, textSize.X+36))
-		rect := Rect{X: (viewport.W - width) * 0.5, Y: y, W: width, H: MaxFloat32(42, textSize.Y+14)}
-		canvas.RoundedRect(rect, radius, canvas.theme.PanelAlt)
-		canvas.RoundedBorder(rect, radius, 1, canvas.theme.Accent)
-		canvas.Text(item.text, rect.Inset(Symmetric(12, 4)), canvas.theme.FontSize, TextCenter, canvas.theme.Text)
-		y += rect.H + 8
-	}
 }

@@ -4,6 +4,8 @@ import (
 	"unicode/utf8"
 )
 
+// TextInputWindowBytes is the default maximum UTF-8 byte window exposed to
+// platform input methods in [Manager.TextInputState].
 const TextInputWindowBytes = 16000
 
 // TextInputState is the surrounding text exposed to a platform input method.
@@ -38,6 +40,8 @@ func (m *Manager) textInputClient() (TextInputClient, bool) {
 	return client, ok
 }
 
+// TextInputState returns the surrounding-text snapshot of the focused
+// [TextInputClient] for platform IME integration.
 func (m *Manager) TextInputState() (TextInputState, bool) {
 	client, ok := m.textInputClient()
 	if !ok {
@@ -52,6 +56,8 @@ func (m *Manager) TextInputState() (TextInputState, bool) {
 	return state, true
 }
 
+// ReplaceTextRange replaces absolute UTF-8 byte range [start, end) in the
+// focused [TextInputClient] with valid UTF-8 value.
 func (m *Manager) ReplaceTextRange(start, end int, value string) bool {
 	client, ok := m.textInputClient()
 	if !ok || !utf8.ValidString(value) {
@@ -63,6 +69,8 @@ func (m *Manager) ReplaceTextRange(start, end int, value string) bool {
 	return client.ReplaceTextRange(start, end, value)
 }
 
+// DeleteSurroundingText deletes before bytes preceding and after bytes following
+// the active selection in the focused [TextInputClient].
 func (m *Manager) DeleteSurroundingText(before, after int) bool {
 	s, ok := m.TextInputState()
 	if !ok || s.Password || before < 0 || after < 0 {
@@ -75,6 +83,8 @@ func (m *Manager) DeleteSurroundingText(before, after int) bool {
 	return m.ReplaceTextRange(s.Base+a-before, s.Base+b+after, "")
 }
 
+// SelectTextRange updates the selection to absolute UTF-8 byte range [start, end)
+// in the focused [TextInputClient].
 func (m *Manager) SelectTextRange(start, end int) bool {
 	client, ok := m.textInputClient()
 	if !ok {
@@ -86,6 +96,7 @@ func (m *Manager) SelectTextRange(start, end int) bool {
 	return client.SelectTextRange(start, end)
 }
 
+// CommitTextInput commits IME text value while deleting before/after surrounding bytes.
 func (m *Manager) CommitTextInput(before, after int, value string) bool {
 	s, ok := m.TextInputState()
 	if !ok || before < 0 || after < 0 || !utf8.ValidString(value) {
@@ -124,6 +135,7 @@ func SurroundingWindow(text string, cursor, anchor, maxBytes int) (window string
 	return text[start:end], start
 }
 
+// TextByteOffset converts rune index at into its UTF-8 byte offset within text.
 func TextByteOffset(text string, at int) int {
 	if at <= 0 {
 		return 0
@@ -138,6 +150,7 @@ func TextByteOffset(text string, at int) int {
 	return len(text)
 }
 
+// UTF16Units returns the number of UTF-16 code units needed to encode text.
 func UTF16Units(text string) int {
 	n := 0
 	for _, r := range text {

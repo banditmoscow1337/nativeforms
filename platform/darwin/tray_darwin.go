@@ -11,8 +11,10 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
+// TrayOptions configures the macOS NSStatusItem menu bar icon, title, and menu.
 type TrayOptions = platform.TrayOptions
 
+// SetTray installs or updates the macOS status bar item and its optional menu.
 func (a *App) SetTray(options TrayOptions) error {
 	if a == nil {
 		return fmt.Errorf("darwin: nil app")
@@ -26,6 +28,7 @@ func (a *App) SetTray(options TrayOptions) error {
 	return nil
 }
 
+// RemoveTray removes the macOS status bar item and releases its NSMenu.
 func (a *App) RemoveTray() {
 	if a == nil {
 		return
@@ -36,7 +39,91 @@ func (a *App) RemoveTray() {
 	a.runOnMain(a.removeTrayOnMain)
 }
 
+const (
+	nsEventTypeRightMouseUp    = uint64(4)
+	nsEventMaskLeftMouseUp     = uint64(1 << 2)
+	nsEventMaskRightMouseUp    = uint64(1 << 4)
+	nsEventModifierFlagControl = uint64(1 << 18)
+)
+
+func isTrayContextClick(eventType, modifiers uint64) bool {
+	return eventType == nsEventTypeRightMouseUp || (modifiers&nsEventModifierFlagControl) != 0
+}
+
+// SetTrayTitle updates the status bar item's title without recreating its menu.
+func (a *App) SetTrayTitle(title string) {
+	if a == nil {
+		return
+	}
+	a.trayMu.Lock()
+	if a.pendingTray != nil {
+		a.pendingTray.Title = title
+	}
+	a.trayMu.Unlock()
+	a.runOnMain(func() {
+		if a.statusItem == 0 {
+			return
+		}
+		if button := a.statusItem.Send(selector("button")); button != 0 {
+			button.Send(selector("setTitle:"), nsString(title))
+		} else {
+			a.statusItem.Send(selector("setTitle:"), nsString(title))
+		}
+	})
+}
+
+// TrayAnchor returns the status bar item's screen rectangle in top-left screen
+// coordinates (points relative to the primary display).
+func (a *App) TrayAnchor() (ui.Rect, bool) {
+	if a == nil || !a.running.Load() {
+		return ui.Rect{}, false
+	}
+	query := func() (ui.Rect, bool) {
+		if a.statusItem == 0 {
+			return ui.Rect{}, false
+		}
+		button := a.statusItem.Send(selector("button"))
+		if button == 0 {
+			return ui.Rect{}, false
+		}
+		win := button.Send(selector("window"))
+		if win == 0 {
+			return ui.Rect{}, false
+		}
+		frame := msgSendRect0(win, selector("frame"))
+		if frame.Size.W <= 0 || frame.Size.H <= 0 {
+			return ui.Rect{}, false
+		}
+		return appKitRectToTopLeft(frame, primaryScreenHeight()), true
+	}
+	if onMainThread() != 0 {
+		return query()
+	}
+	type result struct {
+		r  ui.Rect
+		ok bool
+	}
+	ch := make(chan result, 1)
+	a.Post(func() {
+		r, ok := query()
+		ch <- result{r: r, ok: ok}
+	})
+	res := <-ch
+	return res.r, res.ok
+}
+
 func (a *App) invokeTrayAction(tag int) {
+	if tag == -1 && a.trayMenu != 0 && a.statusItem != 0 && activeApplication != nil && activeApplication.app != 0 {
+		ev := activeApplication.app.Send(selector("currentEvent"))
+		if ev != 0 {
+			evType := msgSendUint0(ev, selEventType)
+			mods := objc.Send[uint64](ev, selector("modifierFlags"))
+			if isTrayContextClick(evType, mods) {
+				a.statusItem.Send(selector("popUpStatusItemMenu:"), a.trayMenu)
+				return
+			}
+		}
+	}
 	a.trayMu.Lock()
 	fn := a.trayActions[tag]
 	a.trayMu.Unlock()
@@ -155,13 +242,23 @@ func (a *App) applyTrayOnMain(options TrayOptions) {
 			mi.Send(selRelease)
 		}
 		a.trayMenu = menu
-		a.statusItem.Send(selector("setMenu:"), menu)
+		if options.OnClick != nil && button != 0 {
+			// Split left-click (OnClick) and right-click (context Menu).
+			a.statusItem.Send(selector("setMenu:"), objc.ID(0))
+			button.Send(selector("setTarget:"), trayTargetID)
+			button.Send(selector("setAction:"), selector("trayItemClicked:"))
+			button.Send(selector("setTag:"), int64(-1))
+			button.Send(selector("sendActionOn:"), nsEventMaskLeftMouseUp|nsEventMaskRightMouseUp)
+		} else {
+			a.statusItem.Send(selector("setMenu:"), menu)
+		}
 	} else {
 		a.statusItem.Send(selector("setMenu:"), objc.ID(0))
 		if button != 0 && options.OnClick != nil {
 			button.Send(selector("setTarget:"), trayTargetID)
 			button.Send(selector("setAction:"), selector("trayItemClicked:"))
 			button.Send(selector("setTag:"), int64(-1))
+			button.Send(selector("sendActionOn:"), nsEventMaskLeftMouseUp)
 		}
 	}
 	a.trayMu.Lock()

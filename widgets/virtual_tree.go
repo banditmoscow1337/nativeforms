@@ -105,10 +105,12 @@ func (v *VirtualTree) applyTouchScroll(_, dy float32) (bool, bool) {
 	return false, false
 }
 
+// InterceptTouch intercepts vertical touch drag gestures for scrolling; implements [core.TouchInterceptor].
 func (v *VirtualTree) InterceptTouch(event core.Event) bool {
 	return v.touch.InterceptTouch(v, v.Manager(), event, false, v.maxOffset() > 0.5, v.applyTouchScroll)
 }
 
+// Measure computes the tree size from flattened visible rows under c; implements [core.Component].
 func (v *VirtualTree) Measure(c core.Constraints) core.Vec2 {
 	if v.rowsDirty || len(v.rows) == 0 {
 		v.rebuild()
@@ -116,6 +118,7 @@ func (v *VirtualTree) Measure(c core.Constraints) core.Vec2 {
 	return core.MeasureWithState(&v.State, core.Vec2{X: 180, Y: core.MinFloat32(480, float32(len(v.rows))*v.rowHeight())}, c)
 }
 
+// Arrange updates the tree bounds, rebuilds dirty rows, and clamps [VirtualTree.Offset]; implements [core.Component].
 func (v *VirtualTree) Arrange(r core.Rect) {
 	v.SetBounds(r)
 	if v.rowsDirty || len(v.rows) == 0 {
@@ -130,6 +133,7 @@ func (v *VirtualTree) Arrange(r core.Rect) {
 	}
 }
 
+// StepSmoothScroll advances wheel smooth-scroll and touch momentum by dt seconds, returning true while animating.
 func (v *VirtualTree) StepSmoothScroll(dt float64) bool {
 	animating := false
 	if v.smoothScrolling {
@@ -168,6 +172,7 @@ func (v *VirtualTree) ModelChanged() {
 	invalidateVirtualModel(&v.State)
 }
 
+// Paint draws visible tree rows, disclosure chevrons, icons, badges, and selection; implements [core.Component].
 func (v *VirtualTree) Paint(c *core.Canvas) {
 	radius := v.EffectiveCornerRadius(c.Theme())
 	c.RoundedRect(v.Bounds(), radius, c.Theme().Panel)
@@ -217,6 +222,7 @@ func (v *VirtualTree) Paint(c *core.Canvas) {
 	}
 }
 
+// SetExpanded expands or collapses node id and rebuilds the visible row list.
 func (v *VirtualTree) SetExpanded(id string, expanded bool) {
 	if v.Expanded == nil {
 		v.Expanded = make(map[string]bool)
@@ -228,10 +234,12 @@ func (v *VirtualTree) SetExpanded(id string, expanded bool) {
 	v.ModelChanged()
 }
 
+// SetSelected updates [VirtualTree.SelectedID], invalidates paint, and invokes [VirtualTree.OnSelect] if changed.
 func (v *VirtualTree) SetSelected(id string) {
 	setVirtualSelectedID(&v.State, &v.SelectedID, id, v.OnSelect)
 }
 
+// Handle processes pointer selection, chevron toggles, scrolling, and keyboard navigation; implements [core.Component].
 func (v *VirtualTree) Handle(e core.Event) bool {
 	if consumed, suppressTap := v.touch.HandleTouch(v, v.Manager(), e, false, v.maxOffset() > 0.5, v.applyTouchScroll); consumed || suppressTap {
 		return true
