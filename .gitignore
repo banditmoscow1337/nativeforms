@@ -18,5 +18,6 @@ cmd/android-demo/android/app/build/
 cmd/android-demo/android/local.properties
 cmd/android-demo/android/app/libs/*.aar
 cmd/android-demo/android/app/libs/*.jar
+cmd/android-demo/android/app/src/main/jniLibs/
 *.apk
 *.aab

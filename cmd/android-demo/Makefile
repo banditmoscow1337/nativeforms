@@ -1,7 +1,9 @@
-# Makefile for building, signing, installing, and testing nativeForms Android Demo.
+# Makefile for building, signing, installing, and testing nativeForms Android Demo
+# directly with Go -buildmode=c-shared + Android NDK (no gomobile required).
 #
 # Usage (from repo root or cmd/android-demo):
 #   make -C cmd/android-demo debug
+#   make -C cmd/android-demo debug ANDROID_ABIS=arm64-v8a
 #   make -C cmd/android-demo release KEYSTORE=/path/to/release.jks KEY_ALIAS=mykey KEYSTORE_PASS=***
 #   make -C cmd/android-demo run
 
@@ -12,9 +14,7 @@ SHELL := /usr/bin/env bash
 DEMO_DIR    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 REPO_ROOT   := $(abspath $(DEMO_DIR)/../..)
 ANDROID_DIR := $(DEMO_DIR)/android
-LIBS_DIR    := $(ANDROID_DIR)/app/libs
-AAR_OUT     := $(LIBS_DIR)/nativeforms-demo.aar
-AAR_SRC_JAR := $(LIBS_DIR)/nativeforms-demo-sources.jar
+JNILIBS_DIR := $(ANDROID_DIR)/app/src/main/jniLibs
 APK_DIR     := $(ANDROID_DIR)/app/build/outputs/apk
 AAB_DIR     := $(ANDROID_DIR)/app/build/outputs/bundle
 
@@ -26,16 +26,16 @@ RELEASE_AAB        := $(AAB_DIR)/release/app-release.aab
 
 APP_ID        := dev.nativeforms.demo
 MAIN_ACTIVITY := .MainActivity
-GO_PKG        := ./cmd/android-demo/mobile
+CSHARED_PKG   := ./cmd/android-demo/cshared
+SO_NAME       := libnativeforms_demo.so
 
 # --- Toolchain & SDK/NDK configuration (override via env or CLI) ---
-GO              ?= go
-GOMOBILE        ?= gomobile
-ANDROID_API     ?= 24
-# Use "android" for all ABIs or e.g. "android/arm64" for faster local iterations.
-ANDROID_TARGETS ?= android
+GO           ?= go
+ANDROID_API  ?= 24
+# Space-separated Android ABIs: arm64-v8a, armeabi-v7a, x86_64, x86
+ANDROID_ABIS ?= arm64-v8a armeabi-v7a x86_64
 
-ANDROID_HOME ?= $(or $(ANDROID_SDK_ROOT),$(HOME)/Library/Android/sdk)
+ANDROID_HOME     ?= $(or $(ANDROID_SDK_ROOT),$(HOME)/Library/Android/sdk)
 ANDROID_NDK_HOME ?= $(shell ls -d "$(ANDROID_HOME)"/ndk/* 2>/dev/null | sort -V | tail -n 1)
 
 HOST_OS := $(shell uname -s)
@@ -44,13 +44,14 @@ ifeq ($(HOST_OS),Darwin)
 else
   NDK_HOST_TAG := linux-x86_64
 endif
-NDK_CLANG_ARM64 := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/$(NDK_HOST_TAG)/bin/aarch64-linux-android$(ANDROID_API)-clang
+NDK_LLVM_BIN    := $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/$(NDK_HOST_TAG)/bin
+NDK_CLANG_ARM64 := $(NDK_LLVM_BIN)/aarch64-linux-android$(ANDROID_API)-clang
 
-ADB       ?= $(if $(wildcard $(ANDROID_HOME)/platform-tools/adb),$(ANDROID_HOME)/platform-tools/adb,adb)
+ADB             ?= $(if $(wildcard $(ANDROID_HOME)/platform-tools/adb),$(ANDROID_HOME)/platform-tools/adb,adb)
 BUILD_TOOLS_DIR := $(shell ls -d "$(ANDROID_HOME)"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
-ZIPALIGN  ?= $(if $(wildcard $(BUILD_TOOLS_DIR)/zipalign),$(BUILD_TOOLS_DIR)/zipalign,zipalign)
-APKSIGNER ?= $(if $(wildcard $(BUILD_TOOLS_DIR)/apksigner),$(BUILD_TOOLS_DIR)/apksigner,apksigner)
-GRADLE    := $(if $(wildcard $(ANDROID_DIR)/gradlew),./gradlew,gradle)
+ZIPALIGN        ?= $(if $(wildcard $(BUILD_TOOLS_DIR)/zipalign),$(BUILD_TOOLS_DIR)/zipalign,zipalign)
+APKSIGNER       ?= $(if $(wildcard $(BUILD_TOOLS_DIR)/apksigner),$(BUILD_TOOLS_DIR)/apksigner,apksigner)
+GRADLE          := $(if $(wildcard $(ANDROID_DIR)/gradlew),./gradlew,gradle)
 
 # Release signing parameters (optional for unsigned build, required for sign-release)
 KEYSTORE      ?=
@@ -58,70 +59,80 @@ KEY_ALIAS     ?=
 KEYSTORE_PASS ?=
 KEY_PASS      ?= $(KEYSTORE_PASS)
 
-# Common gomobile flags
-GOMOBILE_DEBUG_FLAGS   := -target=$(ANDROID_TARGETS) -androidapi $(ANDROID_API)
-GOMOBILE_RELEASE_FLAGS := -target=$(ANDROID_TARGETS) -androidapi $(ANDROID_API) -trimpath -ldflags="-s -w"
+# 16 KB page alignment required for Android 15+ / Google Play on 64-bit ABIs.
+CGO_LDFLAGS_COMMON := -Wl,-z,max-page-size=16384
+GO_DEBUG_FLAGS     := -buildmode=c-shared
+GO_RELEASE_FLAGS   := -buildmode=c-shared -trimpath -ldflags="-s -w"
 
 export ANDROID_HOME
 export ANDROID_SDK_ROOT := $(ANDROID_HOME)
 export ANDROID_NDK_HOME
 
-.PHONY: help check-env check-gomobile setup-gomobile \
-        aar-debug aar-release \
+.PHONY: help check-env check-gradle \
+        so-debug so-release \
         debug release sign-release bundle-release \
         install-debug install-release run logcat \
         verify-cgo test bench clean
 
 help: ## Show available targets and key variables
-	@printf "nativeForms Android Demo Makefile\n\n"
+	@printf "nativeForms Android Demo Makefile (direct NDK c-shared, no gomobile)\n\n"
 	@printf "Targets:\n"
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf "\nVariables (override via CLI or env):\n"
 	@printf "  ANDROID_HOME      = %s\n" "$(ANDROID_HOME)"
 	@printf "  ANDROID_NDK_HOME  = %s\n" "$(ANDROID_NDK_HOME)"
 	@printf "  ANDROID_API       = %s\n" "$(ANDROID_API)"
-	@printf "  ANDROID_TARGETS   = %s (e.g. android or android/arm64)\n" "$(ANDROID_TARGETS)"
+	@printf "  ANDROID_ABIS      = %s\n" "$(ANDROID_ABIS)"
 	@printf "  KEYSTORE          = %s\n" "$(or $(KEYSTORE),(unset - release APK stays unsigned))"
 
 check-env: ## Verify Go, Android SDK, and NDK paths
 	@command -v $(GO) >/dev/null 2>&1 || { echo "ERROR: '$(GO)' not found in PATH"; exit 1; }
 	@test -d "$(ANDROID_HOME)" || { echo "ERROR: ANDROID_HOME not found: $(ANDROID_HOME)"; exit 1; }
 	@test -d "$(ANDROID_NDK_HOME)" || { echo "ERROR: ANDROID_NDK_HOME not found under $(ANDROID_HOME)/ndk"; exit 1; }
+	@test -d "$(NDK_LLVM_BIN)" || { echo "ERROR: NDK LLVM toolchain not found: $(NDK_LLVM_BIN)"; exit 1; }
 
-check-gomobile: check-env ## Verify gomobile and Gradle availability
-	@command -v $(GOMOBILE) >/dev/null 2>&1 || { \
-		echo "ERROR: '$(GOMOBILE)' not found in PATH."; \
-		echo "Run 'make -C cmd/android-demo setup-gomobile' first."; \
-		exit 1; \
-	}
+check-gradle: check-env ## Verify Gradle availability
 	@if [ ! -x "$(ANDROID_DIR)/gradlew" ]; then \
 		command -v gradle >/dev/null 2>&1 || { echo "ERROR: neither gradlew nor gradle found"; exit 1; }; \
 	fi
 
-setup-gomobile: check-env ## Install gomobile & gobind and run gomobile init
-	$(GO) install golang.org/x/mobile/cmd/gomobile@latest
-	$(GO) install golang.org/x/mobile/cmd/gobind@latest
-	$(GOMOBILE) init
+define build_cshared
+	@for abi in $(ANDROID_ABIS); do \
+		case "$$abi" in \
+			arm64-v8a)   goarch="arm64"; goarm=""; cc="$(NDK_LLVM_BIN)/aarch64-linux-android$(ANDROID_API)-clang" ;; \
+			armeabi-v7a) goarch="arm";   goarm="7"; cc="$(NDK_LLVM_BIN)/armv7a-linux-androideabi$(ANDROID_API)-clang" ;; \
+			x86_64)      goarch="amd64"; goarm=""; cc="$(NDK_LLVM_BIN)/x86_64-linux-android$(ANDROID_API)-clang" ;; \
+			x86)         goarch="386";   goarm=""; cc="$(NDK_LLVM_BIN)/i686-linux-android$(ANDROID_API)-clang" ;; \
+			*) echo "ERROR: unsupported ABI '$$abi' (expected arm64-v8a, armeabi-v7a, x86_64, or x86)"; exit 1 ;; \
+		esac; \
+		test -x "$$cc" || { echo "ERROR: NDK compiler not found: $$cc"; exit 1; }; \
+		out_dir="$(JNILIBS_DIR)/$$abi"; \
+		mkdir -p "$$out_dir"; \
+		echo "==> Building $(1) $(SO_NAME) for $$abi (GOARCH=$$goarch, API $(ANDROID_API))..."; \
+		( \
+			cd "$(REPO_ROOT)" && \
+			GOOS=android GOARCH="$$goarch" GOARM="$$goarm" CGO_ENABLED=1 \
+			CC="$$cc" CGO_LDFLAGS="$(CGO_LDFLAGS_COMMON)" \
+			$(GO) build $(2) -o "$$out_dir/$(SO_NAME)" $(CSHARED_PKG) \
+		); \
+		rm -f "$$out_dir/$(SO_NAME:.so=.h)"; \
+		ls -lh "$$out_dir/$(SO_NAME)"; \
+	done
+endef
 
-aar-debug: check-gomobile ## Build debug nativeforms-demo.aar (with symbols)
-	@mkdir -p "$(LIBS_DIR)"
-	@echo "==> Building DEBUG AAR ($(ANDROID_TARGETS), API $(ANDROID_API))..."
-	cd "$(REPO_ROOT)" && $(GOMOBILE) bind $(GOMOBILE_DEBUG_FLAGS) -o "$(AAR_OUT)" $(GO_PKG)
-	@ls -lh "$(AAR_OUT)"
+so-debug: check-env ## Build debug libnativeforms_demo.so for ANDROID_ABIS into jniLibs
+	$(call build_cshared,DEBUG,$(GO_DEBUG_FLAGS))
 
-aar-release: check-gomobile ## Build stripped release nativeforms-demo.aar (-trimpath -s -w)
-	@mkdir -p "$(LIBS_DIR)"
-	@echo "==> Building RELEASE AAR ($(ANDROID_TARGETS), API $(ANDROID_API))..."
-	cd "$(REPO_ROOT)" && $(GOMOBILE) bind $(GOMOBILE_RELEASE_FLAGS) -o "$(AAR_OUT)" $(GO_PKG)
-	@ls -lh "$(AAR_OUT)"
+so-release: check-env ## Build stripped release libnativeforms_demo.so for ANDROID_ABIS into jniLibs
+	$(call build_cshared,RELEASE,$(GO_RELEASE_FLAGS))
 
-debug: aar-debug ## Full debug build (AAR + debug APK)
+debug: check-gradle so-debug ## Full debug build (c-shared .so + debug APK)
 	@echo "==> Building DEBUG APK..."
 	cd "$(ANDROID_DIR)" && $(GRADLE) assembleDebug
 	@echo "Built: $(DEBUG_APK)"
 	@ls -lh "$(DEBUG_APK)"
 
-release: aar-release ## Full release build (stripped AAR + release APK, signed if KEYSTORE is set)
+release: check-gradle so-release ## Full release build (stripped c-shared .so + release APK, signed if KEYSTORE is set)
 	@echo "==> Building RELEASE APK..."
 	cd "$(ANDROID_DIR)" && $(GRADLE) assembleRelease
 	@if [ -n "$(KEYSTORE)" ]; then \
@@ -152,7 +163,7 @@ sign-release: check-env ## Zipalign and sign the built release APK
 	@echo "Signed: $(RELEASE_APK_SIGNED)"
 	@ls -lh "$(RELEASE_APK_SIGNED)"
 
-bundle-release: aar-release ## Build release Android App Bundle (.aab)
+bundle-release: check-gradle so-release ## Build release Android App Bundle (.aab)
 	@echo "==> Building RELEASE AAB..."
 	cd "$(ANDROID_DIR)" && $(GRADLE) bundleRelease
 	@echo "Built: $(RELEASE_AAB)"
@@ -171,12 +182,13 @@ run: install-debug ## Build, install, and launch debug APK on connected device/e
 logcat: ## Stream filtered demo logs from device
 	"$(ADB)" logcat -s GoLog nativeforms NativeFormsView AndroidRuntime:E *:S
 
-verify-cgo: check-env ## Cross-compile & vet Android arm64 CGo packages via NDK (no gomobile needed)
+verify-cgo: check-env ## Cross-compile & vet Android arm64 CGo packages and c-shared .so via NDK
 	@test -x "$(NDK_CLANG_ARM64)" || { echo "ERROR: NDK clang not found: $(NDK_CLANG_ARM64)"; exit 1; }
 	@echo "==> Verifying android/arm64 CGo vet & build with $(NDK_CLANG_ARM64)..."
 	cd "$(REPO_ROOT)" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$(NDK_CLANG_ARM64)" $(GO) vet ./platform/android/... ./cmd/android-demo/...
-	cd "$(REPO_ROOT)" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$(NDK_CLANG_ARM64)" $(GO) build ./platform/android/... ./cmd/android-demo/...
-	@echo "OK: android/arm64 CGo vet & build succeeded"
+	cd "$(REPO_ROOT)" && GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$(NDK_CLANG_ARM64)" CGO_LDFLAGS="$(CGO_LDFLAGS_COMMON)" $(GO) build -buildmode=c-shared -o /tmp/libnativeforms_demo_verify.so $(CSHARED_PKG)
+	@rm -f /tmp/libnativeforms_demo_verify.so /tmp/libnativeforms_demo_verify.h
+	@echo "OK: android/arm64 CGo vet & c-shared build succeeded"
 
 test: ## Run Go race tests for Android bridge and demo
 	cd "$(REPO_ROOT)" && $(GO) test -race ./platform/android/... ./cmd/android-demo/...
@@ -184,6 +196,6 @@ test: ## Run Go race tests for Android bridge and demo
 bench: ## Run Android GPU bridge and demo benchmarks
 	cd "$(REPO_ROOT)" && $(GO) test -run=^$$ -bench=. -benchmem ./platform/android ./cmd/android-demo/mobile
 
-clean: ## Remove generated AAR and Gradle build outputs
-	rm -f "$(AAR_OUT)" "$(AAR_SRC_JAR)"
-	rm -rf "$(ANDROID_DIR)/app/build" "$(ANDROID_DIR)/.gradle" "$(ANDROID_DIR)/build" "$(ANDROID_DIR)/.kotlin";  \
+clean: ## Remove generated jniLibs and Gradle build outputs
+	rm -rf "$(JNILIBS_DIR)"
+	rm -rf "$(ANDROID_DIR)/app/build" "$(ANDROID_DIR)/.gradle" "$(ANDROID_DIR)/build" "$(ANDROID_DIR)/.kotlin"

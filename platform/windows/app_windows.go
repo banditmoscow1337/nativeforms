@@ -32,6 +32,8 @@ type App struct {
 	trayHWND     uintptr
 	trayHostHWND uintptr
 	trayIcon     uintptr
+	deepLinkMu   sync.Mutex
+	onDeepLink   func(string)
 
 	// Heap-allocated Win32 message & tray structs so stack moves never
 	// invalidate pointers passed to Win32 syscalls.
@@ -117,6 +119,17 @@ func (a *App) Post(fn func()) { a.queue.Post(fn) }
 // Quit requests termination of [App.Run] and wakes the Win32 message loop.
 // It is safe for concurrent use.
 func (a *App) Quit() { a.queue.Quit() }
+
+// OnDeepLink registers a callback invoked when the application receives an
+// incoming deep-link URI. Passing nil clears the handler.
+func (a *App) OnDeepLink(fn func(uri string)) {
+	if a == nil {
+		return
+	}
+	a.deepLinkMu.Lock()
+	a.onDeepLink = fn
+	a.deepLinkMu.Unlock()
+}
 
 func (a *App) runOnUI(fn func()) {
 	if a == nil || fn == nil || !a.running.Load() {

@@ -24,6 +24,8 @@ var (
 	nativeWindowClass objc.Class
 	trayTargetClass   objc.Class
 	trayTargetID      objc.ID
+	appDelegateClass  objc.Class
+	appDelegateID     objc.ID
 )
 
 func registerView() error {
@@ -332,6 +334,33 @@ func registerView() error {
 		return err
 	}
 	trayTargetID = objc.ID(trayTargetClass).Send(selector("new"))
+	appDelegateMethods := []objc.MethodDef{
+		{Cmd: selector("application:openURLs:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, urls objc.ID) {
+			if activeApplication == nil || activeApplication.owner == nil || urls == 0 {
+				return
+			}
+			n := objc.Send[uint64](urls, selector("count"))
+			if n == 0 || n > 4096 {
+				return
+			}
+			for j := uint64(0); j < n; j++ {
+				u := urls.Send(selector("objectAtIndex:"), j)
+				if u == 0 {
+					continue
+				}
+				if abs := u.Send(selector("absoluteString")); abs != 0 {
+					if uri := stringValue(abs); uri != "" {
+						activeApplication.owner.dispatchDeepLink(uri)
+					}
+				}
+			}
+		}},
+	}
+	appDelegateClass, err = objc.RegisterClass("NativeFormsAppDelegate", objc.GetClass("NSObject"), nil, nil, appDelegateMethods)
+	if err != nil {
+		return err
+	}
+	appDelegateID = objc.ID(appDelegateClass).Send(selector("new"))
 	return nil
 }
 

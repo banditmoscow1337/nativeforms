@@ -14,28 +14,29 @@ Includes runtime EN/RU localization and Mobile Dark / Mobile Light themes (synce
 
 - Go matching root `go.mod`
 - Android SDK (API 24–35) and Android NDK (`ANDROID_HOME` and `ANDROID_NDK_HOME` set)
-- `gomobile` & `gobind` (`make -C cmd/android-demo setup-gomobile`)
 - Gradle 8.x (or Android Studio)
+
+No `gomobile` or `gobind` installation is required: the Go demo is compiled directly into `libnativeforms_demo.so` via `go build -buildmode=c-shared` using the Android NDK `clang` toolchain.
 
 ## Build & Install
 
 Using the `Makefile`:
 
 ```bash
-# Build debug AAR + APK (pass ANDROID_TARGETS=android/arm64 for faster local builds)
-make -C cmd/android-demo debug ANDROID_TARGETS=android/arm64
+# Build debug .so + APK (pass ANDROID_ABIS=arm64-v8a for faster local builds)
+make -C cmd/android-demo debug ANDROID_ABIS=arm64-v8a
 
 # Install and launch on a connected device/emulator
-make -C cmd/android-demo run ANDROID_TARGETS=android/arm64
+make -C cmd/android-demo run ANDROID_ABIS=arm64-v8a
 
-# Run Go unit & race tests for the mobile demo package
+# Run Go unit & race tests for the Android bridge and mobile demo package
 make -C cmd/android-demo test
 ```
 
 Or using `build.sh`:
 
 ```bash
-./cmd/android-demo/build.sh
+./cmd/android-demo/build.sh ANDROID_ABIS=arm64-v8a
 adb install -r cmd/android-demo/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -46,5 +47,6 @@ adb install -r cmd/android-demo/android/app/build/outputs/apk/debug/app-debug.ap
 
 ## Structure
 
-- `mobile/` — `gomobile bind`-compatible Go package exposing `Session` and `HostCallbacks` using only primitive types.
-- `android/` — Gradle Kotlin DSL project referencing `platform/android/androidkit` and the generated `nativeforms-demo.aar`.
+- `mobile/` — testable Go library package implementing `Session` and `HostCallbacks`.
+- `cshared/` — `package main` `-buildmode=c-shared` entry point and thin manual JNI bridge (`jni_bridge.c`) compiled directly into `libnativeforms_demo.so`.
+- `android/` — Gradle Kotlin DSL project referencing `platform/android/androidkit` (including `JniNativeFormsBridge.kt`) and the generated `app/src/main/jniLibs/<abi>/libnativeforms_demo.so`.

@@ -4,7 +4,7 @@ import android.view.Surface
 
 /**
  * Minimal JNI bridge calling ANativeWindow_fromSurface in
- * platform/android/surface_android.c (compiled into libgojni.so by gomobile).
+ * platform/android/surface_android.c (compiled into the app's c-shared .so).
  */
 internal object NativeSurface {
     @JvmStatic

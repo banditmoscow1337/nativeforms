@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,11 +29,14 @@ type App struct {
 	wakeMu      sync.Mutex
 	wakeFn      func()
 	autoQuit    bool // legacy Run(windows...)
-	trayMu      sync.Mutex
-	pendingTray *TrayOptions
-	statusItem  objc.ID
-	trayMenu    objc.ID
-	trayActions map[int]func()
+	trayMu           sync.Mutex
+	pendingTray      *TrayOptions
+	statusItem       objc.ID
+	trayMenu         objc.ID
+	trayActions      map[int]func()
+	deepLinkMu       sync.Mutex
+	onDeepLink       func(string)
+	pendingDeepLinks []string
 }
 
 // NewApp creates a macOS [App] owning an AppKit event loop.
@@ -106,6 +110,64 @@ func (a *App) Quit() {
 		return
 	}
 	a.queue.Quit()
+}
+
+// OnDeepLink registers a callback invoked on the AppKit main thread when
+// macOS delivers an incoming URL (for example via a custom URL scheme) to the
+// application. Any URIs received before a handler is registered are queued and
+// delivered once fn is set. Passing nil clears the handler.
+func (a *App) OnDeepLink(fn func(uri string)) {
+	if a == nil {
+		return
+	}
+	a.deepLinkMu.Lock()
+	a.onDeepLink = fn
+	var queued []string
+	if fn != nil && len(a.pendingDeepLinks) > 0 {
+		queued = a.pendingDeepLinks
+		a.pendingDeepLinks = nil
+	}
+	a.deepLinkMu.Unlock()
+	if len(queued) == 0 {
+		return
+	}
+	deliver := func() {
+		for _, uri := range queued {
+			fn(uri)
+		}
+	}
+	if a.running.Load() {
+		a.runOnMain(deliver)
+	} else {
+		deliver()
+	}
+}
+
+const maxPendingDeepLinks = 64
+
+func (a *App) dispatchDeepLink(rawURI string) {
+	if a == nil {
+		return
+	}
+	uri := strings.TrimSpace(rawURI)
+	if uri == "" {
+		return
+	}
+	a.deepLinkMu.Lock()
+	fn := a.onDeepLink
+	if fn == nil {
+		if len(a.pendingDeepLinks) < maxPendingDeepLinks {
+			a.pendingDeepLinks = append(a.pendingDeepLinks, uri)
+		}
+		a.deepLinkMu.Unlock()
+		return
+	}
+	a.deepLinkMu.Unlock()
+	if a.running.Load() {
+		a.runOnMain(func() { fn(uri) })
+	} else {
+		fn(uri)
+	}
 }
 
 func (a *App) runOnMain(fn func()) {
@@ -215,6 +277,9 @@ func (a *App) Run() error {
 			msgSend0(wakeEvent, selRelease)
 		}
 		a.queue.Quit()
+		if appDelegateID != 0 {
+			app.app.Send(selector("setDelegate:"), objc.ID(0))
+		}
 		a.removeTrayOnMain()
 		a.running.Store(false)
 		for _, w := range app.windows {
@@ -229,6 +294,9 @@ func (a *App) Run() error {
 		if err := w.Open(); err != nil {
 			return err
 		}
+	}
+	if appDelegateID != 0 {
+		app.app.Send(selector("setDelegate:"), appDelegateID)
 	}
 	app.app.Send(selector("finishLaunching"))
 	if len(a.windows) > 0 {

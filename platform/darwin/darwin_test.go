@@ -132,3 +132,34 @@ func TestIsExternalURLAndValidation(t *testing.T) {
 		t.Fatal("OpenExternal with whitespace should fail")
 	}
 }
+
+func TestAppOnDeepLinkQueueAndDispatch(t *testing.T) {
+	var nilApp *App
+	nilApp.OnDeepLink(func(string) {})
+	nilApp.dispatchDeepLink("timegrid://day/2026-10-18")
+
+	app := NewApp()
+	// URIs arriving before handler registration are queued; blank URIs are ignored.
+	app.dispatchDeepLink("   ")
+	app.dispatchDeepLink("  timegrid://day/2026-10-18  ")
+	app.dispatchDeepLink("timegrid://item/42")
+
+	var got []string
+	app.OnDeepLink(func(uri string) { got = append(got, uri) })
+	if len(got) != 2 || got[0] != "timegrid://day/2026-10-18" || got[1] != "timegrid://item/42" {
+		t.Fatalf("flushed deep links = %v, want [timegrid://day/2026-10-18 timegrid://item/42]", got)
+	}
+
+	// Subsequent URIs dispatch directly to the registered handler.
+	app.dispatchDeepLink("timegrid://quickadd")
+	if len(got) != 3 || got[2] != "timegrid://quickadd" {
+		t.Fatalf("dispatched deep links = %v, want trailing timegrid://quickadd", got)
+	}
+
+	// Clearing the handler stops delivery and resumes queuing.
+	app.OnDeepLink(nil)
+	app.dispatchDeepLink("timegrid://day/2026-10-19")
+	if len(got) != 3 {
+		t.Fatalf("cleared handler unexpectedly received %v", got)
+	}
+}

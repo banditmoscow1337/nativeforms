@@ -70,6 +70,7 @@ type appDriver interface {
 	RemoveTray()
 	TrayAnchor() (ui.Rect, bool)
 	SetTrayTitle(title string)
+	OnDeepLink(fn func(uri string))
 }
 
 // NewApp creates a desktop [App] backed by the current OS windowing driver.
@@ -121,6 +122,16 @@ func (a *App) TrayAnchor() (ui.Rect, bool) {
 func (a *App) SetTrayTitle(title string) {
 	if a != nil && a.driver != nil {
 		a.driver.SetTrayTitle(title)
+	}
+}
+
+// OnDeepLink registers a callback invoked on the UI goroutine when the OS
+// delivers an incoming deep-link URI (such as a custom URL scheme) to the
+// application. Any URIs received before a handler is registered are queued and
+// delivered once fn is set. Passing nil clears the handler.
+func (a *App) OnDeepLink(fn func(uri string)) {
+	if a != nil && a.driver != nil {
+		a.driver.OnDeepLink(fn)
 	}
 }
 

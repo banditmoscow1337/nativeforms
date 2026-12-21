@@ -33,5 +33,6 @@ func (unsupportedApp) SetTray(TrayOptions) error {
 func (unsupportedApp) RemoveTray()                 {}
 func (unsupportedApp) TrayAnchor() (ui.Rect, bool) { return ui.Rect{}, false }
 func (unsupportedApp) SetTrayTitle(string)         {}
+func (unsupportedApp) OnDeepLink(func(string))     {}
 func (unsupportedApp) Post(func())                 {}
 func (unsupportedApp) Quit()                       {}

@@ -41,9 +41,11 @@ type App struct {
 	wakeFD   int
 	autoQuit bool // legacy Window.Run
 	runErr   error
-	trayMu   sync.Mutex
-	tray     *TrayOptions
-	trayHost *linuxTray
+	trayMu     sync.Mutex
+	tray       *TrayOptions
+	trayHost   *linuxTray
+	deepLinkMu sync.Mutex
+	onDeepLink func(string)
 }
 
 var appMu sync.Mutex
@@ -124,6 +126,17 @@ func (a *App) SetTrayTitle(title string) {
 	if hasTray && host != nil {
 		host.update(updated)
 	}
+}
+
+// OnDeepLink registers a callback invoked when the application receives an
+// incoming deep-link URI. Passing nil clears the handler.
+func (a *App) OnDeepLink(fn func(uri string)) {
+	if a == nil {
+		return
+	}
+	a.deepLinkMu.Lock()
+	a.onDeepLink = fn
+	a.deepLinkMu.Unlock()
 }
 
 // Tray returns the currently configured [TrayOptions] and whether a tray item is active.
