@@ -68,3 +68,53 @@ func TestUnavailablePortalMatchesCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackDialogArgsAndCapabilities(t *testing.T) {
+	wantZenityOpen := []string{"--file-selection", "--title=Open file"}
+	if got := buildFallbackDialogArgs("zenity", "", false, false); !equalStrings(got, wantZenityOpen) {
+		t.Fatalf("zenity open = %v, want %v", got, wantZenityOpen)
+	}
+	wantZenityFolder := []string{"--file-selection", "--directory", "--title=Open project folder"}
+	if got := buildFallbackDialogArgs("zenity", "", false, true); !equalStrings(got, wantZenityFolder) {
+		t.Fatalf("zenity folder = %v, want %v", got, wantZenityFolder)
+	}
+	wantZenitySave := []string{"--file-selection", "--save", "--confirm-overwrite", "--title=Save file", "--filename=out.txt"}
+	if got := buildFallbackDialogArgs("zenity", "out.txt", true, false); !equalStrings(got, wantZenitySave) {
+		t.Fatalf("zenity save = %v, want %v", got, wantZenitySave)
+	}
+	wantKDialogOpen := []string{"--getopenfilename", ".", "--title", "Open file"}
+	if got := buildFallbackDialogArgs("kdialog", "", false, false); !equalStrings(got, wantKDialogOpen) {
+		t.Fatalf("kdialog open = %v, want %v", got, wantKDialogOpen)
+	}
+	wantKDialogFolder := []string{"--getexistingdirectory", ".", "--title", "Open project folder"}
+	if got := buildFallbackDialogArgs("kdialog", "", false, true); !equalStrings(got, wantKDialogFolder) {
+		t.Fatalf("kdialog folder = %v, want %v", got, wantKDialogFolder)
+	}
+	wantKDialogSave := []string{"--getsavefilename", "report.pdf", "--title", "Save file"}
+	if got := buildFallbackDialogArgs("kdialog", "report.pdf", true, false); !equalStrings(got, wantKDialogSave) {
+		t.Fatalf("kdialog save = %v, want %v", got, wantKDialogSave)
+	}
+
+	x11 := NewX11(ui.New(), X11Options{})
+	x11.dialogKind, x11.dialogHelper = "zenity", "/usr/bin/zenity"
+	if !x11.Capabilities().FileDialog {
+		t.Fatalf("X11Window with fallback helper must report Capabilities().FileDialog == true")
+	}
+	wl := NewWayland(ui.New(), WaylandOptions{})
+	wl.dialogKind, wl.dialogHelper = "kdialog", "/usr/bin/kdialog"
+	if !wl.Capabilities().FileDialog {
+		t.Fatalf("WaylandWindow with fallback helper must report Capabilities().FileDialog == true")
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

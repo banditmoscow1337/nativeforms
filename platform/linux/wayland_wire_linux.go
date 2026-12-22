@@ -442,6 +442,14 @@ func (w *WaylandWindow) setup() error {
 	if err := w.wire.send(w.toplevel, 2, wlString(title)); err != nil {
 		return err
 	}
+	if w.Options.MinWidth > 0 || w.Options.MinHeight > 0 {
+		minW := max(0, w.Options.MinWidth)
+		minH := max(0, w.Options.MinHeight)
+		args := append(wlWord(uint32(minW)), wlWord(uint32(minH))...)
+		if err := w.wire.send(w.toplevel, 8, args); err != nil {
+			return err
+		}
+	}
 	w.width, w.height = w.Options.Width, w.Options.Height
 	if w.width <= 0 {
 		w.width = 800

@@ -377,6 +377,55 @@ func (b *Bridge) OnInsetsChanged(top, right, bottom, left, imeBottom float32) {
 	}
 }
 
+// OnKeyEvent delivers a hardware keyboard key press or release from Android
+// View.onKeyDown / View.onKeyUp (action matching [KeyActionDown] or
+// [KeyActionUp]). Printable key presses without Ctrl, Alt, or Super also
+// emit a [core.TextInput] event when the key-down event is not consumed by
+// a shortcut or navigation handler.
+func (b *Bridge) OnKeyEvent(action, keyCode, metaState, unicodeChar int32, repeat bool) bool {
+	if b == nil || b.app == nil || b.app.closed.Load() {
+		return false
+	}
+	if action != KeyActionDown && action != KeyActionUp {
+		return false
+	}
+	a := b.app
+	key := translateKeyCode(keyCode)
+	mods := translateModifiers(metaState)
+	printable := action == KeyActionDown && isPrintableUnicode(unicodeChar)
+	if key == ui.KeyUnknown && !printable {
+		return false
+	}
+
+	handled := false
+	if action == KeyActionDown {
+		if key != ui.KeyUnknown {
+			handled = a.manager.HandleEvent(ui.Event{
+				Type:   ui.KeyDown,
+				Key:    key,
+				Mods:   mods,
+				Repeat: repeat,
+			})
+		}
+		if !handled && mods&(ui.ModControl|ui.ModAlt|ui.ModSuper) == 0 && printable {
+			handled = a.manager.HandleEvent(ui.Event{
+				Type: ui.TextInput,
+				Rune: rune(unicodeChar),
+				Mods: mods,
+			})
+		}
+	} else if key != ui.KeyUnknown {
+		handled = a.manager.HandleEvent(ui.Event{
+			Type: ui.KeyUp,
+			Key:  key,
+			Mods: mods,
+		})
+	}
+	a.syncInputMethod()
+	a.requestFrame()
+	return handled
+}
+
 // OnBackPressed handles Android back navigation. It routes KeyBack through
 // core.Manager (closing the top popup, open drawer, or active NavStack route)
 // and falls back to Options.OnBackPressed.

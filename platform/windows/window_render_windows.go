@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/internal/vksurface"
 	"github.com/banditmoscow1337/nativeforms/platform"
 	"github.com/banditmoscow1337/nativeforms/render"
 	"github.com/banditmoscow1337/nativeforms/software"
@@ -111,6 +112,36 @@ func (w *Window) paint(hwnd, dc uintptr) error {
 	}
 	w.manager.ProcessPending()
 	renderScale := w.scale()
+	var frame ui.Frame
+	var trace *ui.FrameTrace
+	hasFrame := false
+	if gpu, ok := w.renderer.(*vksurface.Backend); ok {
+		logicalWidth := platform.LogicalSize(width, renderScale)
+		logicalHeight := platform.LogicalSize(height, renderScale)
+		now := time.Now()
+		delta := now.Sub(w.lastFrame).Seconds()
+		w.lastFrame = now
+		w.manager.BeginFrame(logicalWidth, logicalHeight, delta)
+		trace = w.manager.FrameTrace()
+		frame = w.manager.Frame()
+		hasFrame = true
+		gpu.SetDrawableSize(width, height)
+		err := gpu.RenderAtScale(frame, nil, renderScale)
+		trace.RecordRenderStats(gpu.RenderStats())
+		if err == nil {
+			trace.RecordDamage(width, height)
+			trace.Finish("hardware/vulkan", w.fallbackReason)
+			w.armFrameTimer(hwnd)
+			return nil
+		}
+		// Present the same frame in software GDI after any Vulkan failure.
+		w.fallbackReason = err.Error()
+		fallback, fbErr := render.Failover(gpu, err, func() (render.Backend, error) { return software.New(), nil })
+		if fbErr != nil {
+			return fmt.Errorf("windows: Vulkan fallback: %w", fbErr)
+		}
+		w.renderer = fallback
+	}
 	resized := w.ensureBuffers(dc, width, height)
 	if w.lastRenderScale != renderScale {
 		w.lastRenderScale = renderScale
@@ -120,18 +151,19 @@ func (w *Window) paint(hwnd, dc uintptr) error {
 	if !wasDibValid {
 		w.prevList = nil
 	}
-	rendered := !wasDibValid || w.manager.NeedsFrame()
-	var trace *ui.FrameTrace
+	rendered := hasFrame || !wasDibValid || w.manager.NeedsFrame()
 	var dirty image.Rectangle
 	if rendered {
-		logicalWidth := platform.LogicalSize(width, renderScale)
-		logicalHeight := platform.LogicalSize(height, renderScale)
-		now := time.Now()
-		delta := now.Sub(w.lastFrame).Seconds()
-		w.lastFrame = now
-		w.manager.BeginFrame(logicalWidth, logicalHeight, delta)
-		trace = w.manager.FrameTrace()
-		frame := w.manager.Frame()
+		if !hasFrame {
+			logicalWidth := platform.LogicalSize(width, renderScale)
+			logicalHeight := platform.LogicalSize(height, renderScale)
+			now := time.Now()
+			delta := now.Sub(w.lastFrame).Seconds()
+			w.lastFrame = now
+			w.manager.BeginFrame(logicalWidth, logicalHeight, delta)
+			trace = w.manager.FrameTrace()
+			frame = w.manager.Frame()
+		}
 		rasterStart := trace.Start()
 		if regionRenderer, ok := w.renderer.(interface {
 			RenderAtScaleRegion(ui.Frame, *image.RGBA, float32, image.Rectangle) error

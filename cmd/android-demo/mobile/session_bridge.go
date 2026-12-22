@@ -130,6 +130,11 @@ func (s *Session) OnBackPressed() bool {
 	return handled
 }
 
+// OnKeyEvent forwards hardware keyboard key press and release events to [android.Bridge.OnKeyEvent].
+func (s *Session) OnKeyEvent(action, keyCode, metaState, unicodeChar int32, repeat bool) bool {
+	return s.bridge.OnKeyEvent(action, keyCode, metaState, unicodeChar, repeat)
+}
+
 // OnCommitText forwards committed IME text from Android InputConnection.commitText.
 func (s *Session) OnCommitText(text string) {
 	s.bridge.OnCommitText(text)

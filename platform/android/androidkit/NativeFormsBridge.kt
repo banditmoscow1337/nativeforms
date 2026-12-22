@@ -15,6 +15,7 @@ interface NativeFormsBridge {
     fun onTouch(action: Int, pointerId: Int, x: Float, y: Float)
     fun onInsetsChanged(top: Float, right: Float, bottom: Float, left: Float, imeBottom: Float)
     fun onBackPressed(): Boolean
+    fun onKeyEvent(action: Int, keyCode: Int, metaState: Int, unicodeChar: Int, repeat: Boolean): Boolean
     fun onCommitText(text: String)
     fun onSetComposing(text: String, cursorPos: Int)
     fun onFinishComposing()
@@ -34,6 +35,9 @@ interface NativeFormsBridge {
         const val ACTION_UP = 1
         const val ACTION_MOVE = 2
         const val ACTION_CANCEL = 3
+
+        const val KEY_ACTION_DOWN = 0
+        const val KEY_ACTION_UP = 1
 
         const val INPUT_TYPE_TEXT = 0
         const val INPUT_TYPE_PASSWORD = 1

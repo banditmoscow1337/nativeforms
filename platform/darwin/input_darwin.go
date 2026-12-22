@@ -355,6 +355,12 @@ func registerView() error {
 				}
 			}
 		}},
+		{Cmd: selector("interfaceThemeChanged:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			if activeApplication == nil || activeApplication.owner == nil {
+				return
+			}
+			activeApplication.owner.handleThemeNotification()
+		}},
 	}
 	appDelegateClass, err = objc.RegisterClass("NativeFormsAppDelegate", objc.GetClass("NSObject"), nil, nil, appDelegateMethods)
 	if err != nil {

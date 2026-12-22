@@ -32,8 +32,12 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 		return nil, fmt.Errorf("desktop: backend %q is only available on Linux", options.Backend)
 	}
 	return windows.New(manager, windows.Options{
-		Title: options.Title, Width: options.Width, Height: options.Height, Scale: options.Scale, Graphics: options.Graphics,
+		Title: options.Title, Width: options.Width, Height: options.Height,
+		X: options.X, Y: options.Y, HasPosition: options.HasPosition,
+		MinWidth: options.MinWidth, MinHeight: options.MinHeight,
+		Scale: options.Scale, Graphics: options.Graphics,
 		Frameless: options.Frameless, HideWindowControls: options.HideWindowControls,
+		Floating: options.Floating, PopoverWindow: options.PopoverWindow,
 		OnReady: func(w *windows.Window) {
 			if options.OnReady != nil {
 				options.OnReady(w)
@@ -45,6 +49,7 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 			}
 			return platform.CloseWindow
 		},
+		OnFocusChanged: options.OnFocusChanged,
 	}), nil
 }
 

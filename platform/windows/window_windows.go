@@ -20,15 +20,21 @@ import (
 
 // Options configures a Win32 [Window] created by [New].
 type Options struct {
-	Title              string
-	Width, Height      int
-	Scale              float32
-	Frameless          bool
-	HideWindowControls bool
-	OnReady            func(*Window)
-	OnFilesDropped     func([]string)
-	OnCloseRequest     func(*Window) platform.CloseAction
-	Graphics           render.Kind
+	Title               string
+	Width, Height       int
+	X, Y                int
+	HasPosition         bool
+	MinWidth, MinHeight int
+	Scale               float32
+	Frameless           bool
+	HideWindowControls  bool
+	Floating            bool
+	PopoverWindow       bool
+	OnReady             func(*Window)
+	OnFilesDropped      func([]string)
+	OnCloseRequest      func(*Window) platform.CloseAction
+	OnFocusChanged      func(focused bool)
+	Graphics            render.Kind
 }
 
 // Window hosts a [github.com/banditmoscow1337/nativeforms/core.Manager] inside
@@ -42,6 +48,9 @@ type Window struct {
 	frameless       atomic.Bool
 	hideControls    atomic.Bool
 	wakePending     atomic.Bool
+	minWidth        atomic.Int32
+	minHeight       atomic.Int32
+	focused         bool
 	dpi             uint32
 	renderer        render.Backend
 	fallbackReason  string
@@ -87,6 +96,12 @@ func New(manager *ui.Manager, options Options) *Window {
 	w := &Window{manager: manager, options: options}
 	w.frameless.Store(options.Frameless)
 	w.hideControls.Store(options.HideWindowControls)
+	if options.MinWidth > 0 {
+		w.minWidth.Store(int32(options.MinWidth))
+	}
+	if options.MinHeight > 0 {
+		w.minHeight.Store(int32(options.MinHeight))
+	}
 	return w
 }
 
@@ -145,18 +160,16 @@ func (w *Window) open() error {
 	if err != nil {
 		return err
 	}
-	selection, err := software.Open(w.options.Graphics, nil)
-	if err != nil {
-		return err
-	}
-	w.renderer = selection.Backend
-	w.fallbackReason = selection.FallbackReason()
 	w.lastFrame = time.Now()
 	w.dpi = 96
 	w.err = nil
 	style := w.windowStyle()
+	exStyle := w.windowExStyle()
 	initX, initY := uintptr(cwUseDefault), uintptr(cwUseDefault)
-	if w.frameless.Load() {
+	if w.options.HasPosition || w.options.X != 0 || w.options.Y != 0 {
+		initX = uintptr(int32(w.options.X))
+		initY = uintptr(int32(w.options.Y))
+	} else if w.frameless.Load() {
 		initX, initY = 100, 100
 		if win.getSystemMetrics != 0 {
 			sw := int(call(win.getSystemMetrics, smCxScreen))
@@ -169,13 +182,14 @@ func (w *Window) open() error {
 			}
 		}
 	}
+	hinstance := call(win.getModuleHandle, 0)
 	token := nextCreateToken.Add(1)
 	windowsMu.Lock()
 	pendingWindows[token] = w
 	windowsMu.Unlock()
-	hwnd, _, _ := syscall.SyscallN(win.createWindow, 0, uintptr(unsafe.Pointer(&className[0])), uintptr(unsafe.Pointer(&name[0])), style,
+	hwnd, _, _ := syscall.SyscallN(win.createWindow, exStyle, uintptr(unsafe.Pointer(&className[0])), uintptr(unsafe.Pointer(&name[0])), style,
 		initX, initY, uintptr(width), uintptr(height), 0, 0,
-		call(win.getModuleHandle, 0), token)
+		hinstance, token)
 	windowsMu.Lock()
 	delete(pendingWindows, token)
 	if hwnd != 0 {
@@ -200,6 +214,28 @@ func (w *Window) open() error {
 	if err := w.sizeClient(hwnd, width, height); err != nil {
 		call(win.destroyWindow, hwnd)
 		return err
+	}
+	clientW, clientH := platform.PixelSize(width, w.dpiScale()), platform.PixelSize(height, w.dpiScale())
+	if r, _, _ := syscall.SyscallN(win.getClientRect, hwnd, uintptr(unsafe.Pointer(&w.clientRect))); r != 0 {
+		if cw, ch := int(w.clientRect.Right-w.clientRect.Left), int(w.clientRect.Bottom-w.clientRect.Top); cw > 0 && ch > 0 {
+			clientW, clientH = cw, ch
+		}
+	}
+	selection, err := software.Open(w.options.Graphics, func() (render.Backend, error) {
+		return newWin32VulkanBackend(hwnd, hinstance, clientW, clientH)
+	})
+	if err != nil {
+		call(win.destroyWindow, hwnd)
+		return err
+	}
+	w.renderer = selection.Backend
+	w.fallbackReason = selection.FallbackReason()
+	if (w.options.HasPosition || w.options.X != 0 || w.options.Y != 0) && w.dpi != 96 && win.setWindowPos != 0 {
+		px, py := logicalToPhysicalPos(w.options.X, w.options.Y, w.dpiScale())
+		call(win.setWindowPos, hwnd, 0, uintptr(px), uintptr(py), 0, 0, swpNoSize|swpNoZOrder|swpNoOwnerZOrder|swpNoActivate)
+	}
+	if w.manager.FontContext() == nil {
+		w.manager.SetFontContext(LoadSystemFonts())
 	}
 	w.manager.SetWakeHandler(func() {
 		if h := w.hwnd.Load(); h != 0 && w.wakePending.CompareAndSwap(false, true) {

@@ -13,6 +13,25 @@ import (
 	ui "github.com/banditmoscow1337/nativeforms/core"
 )
 
+func parseWaylandToplevelStates(payload []byte) (maximized, activated bool) {
+	if len(payload) < 12 {
+		return false, false
+	}
+	n := int(binary.LittleEndian.Uint32(payload[8:]))
+	if n <= 0 || 12+n > len(payload) {
+		return false, false
+	}
+	for off := 12; off+4 <= 12+n; off += 4 {
+		switch binary.LittleEndian.Uint32(payload[off:]) {
+		case 1: // XDG_TOPLEVEL_STATE_MAXIMIZED
+			maximized = true
+		case 4: // XDG_TOPLEVEL_STATE_ACTIVATED
+			activated = true
+		}
+	}
+	return maximized, activated
+}
+
 func (w *WaylandWindow) handle(object uint32, opcode uint16, payload []byte) error {
 	u32 := func(offset int) uint32 {
 		if offset+4 > len(payload) {
@@ -74,6 +93,14 @@ func (w *WaylandWindow) handle(object uint32, opcode uint16, payload []byte) err
 			if width > 0 && height > 0 && (width != w.width || height != w.height) {
 				w.width, w.height = width, height
 				w.Manager.InvalidateLayout()
+			}
+			maximized, activated := parseWaylandToplevelStates(payload)
+			w.maximized = maximized
+			if activated != w.activated {
+				w.activated = activated
+				if w.Options.OnFocusChanged != nil {
+					w.Options.OnFocusChanged(activated)
+				}
 			}
 		}
 	case w.xdg:

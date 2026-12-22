@@ -96,35 +96,14 @@ check-gradle: check-env ## Verify Gradle availability
 		command -v gradle >/dev/null 2>&1 || { echo "ERROR: neither gradlew nor gradle found"; exit 1; }; \
 	fi
 
-define build_cshared
-	@for abi in $(ANDROID_ABIS); do \
-		case "$$abi" in \
-			arm64-v8a)   goarch="arm64"; goarm=""; cc="$(NDK_LLVM_BIN)/aarch64-linux-android$(ANDROID_API)-clang" ;; \
-			armeabi-v7a) goarch="arm";   goarm="7"; cc="$(NDK_LLVM_BIN)/armv7a-linux-androideabi$(ANDROID_API)-clang" ;; \
-			x86_64)      goarch="amd64"; goarm=""; cc="$(NDK_LLVM_BIN)/x86_64-linux-android$(ANDROID_API)-clang" ;; \
-			x86)         goarch="386";   goarm=""; cc="$(NDK_LLVM_BIN)/i686-linux-android$(ANDROID_API)-clang" ;; \
-			*) echo "ERROR: unsupported ABI '$$abi' (expected arm64-v8a, armeabi-v7a, x86_64, or x86)"; exit 1 ;; \
-		esac; \
-		test -x "$$cc" || { echo "ERROR: NDK compiler not found: $$cc"; exit 1; }; \
-		out_dir="$(JNILIBS_DIR)/$$abi"; \
-		mkdir -p "$$out_dir"; \
-		echo "==> Building $(1) $(SO_NAME) for $$abi (GOARCH=$$goarch, API $(ANDROID_API))..."; \
-		( \
-			cd "$(REPO_ROOT)" && \
-			GOOS=android GOARCH="$$goarch" GOARM="$$goarm" CGO_ENABLED=1 \
-			CC="$$cc" CGO_LDFLAGS="$(CGO_LDFLAGS_COMMON)" \
-			$(GO) build $(2) -o "$$out_dir/$(SO_NAME)" $(CSHARED_PKG) \
-		); \
-		rm -f "$$out_dir/$(SO_NAME:.so=.h)"; \
-		ls -lh "$$out_dir/$(SO_NAME)"; \
-	done
-endef
+NDKBUILD_PKG   := github.com/banditmoscow1337/androidjni/cmd/ndkbuild
+NDKBUILD_FLAGS := -pkg $(CSHARED_PKG) -name $(SO_NAME) -out $(JNILIBS_DIR) -abis "$(ANDROID_ABIS)" -api $(ANDROID_API)
 
 so-debug: check-env ## Build debug libnativeforms_demo.so for ANDROID_ABIS into jniLibs
-	$(call build_cshared,DEBUG,$(GO_DEBUG_FLAGS))
+	cd "$(REPO_ROOT)" && $(GO) run $(NDKBUILD_PKG) $(NDKBUILD_FLAGS)
 
 so-release: check-env ## Build stripped release libnativeforms_demo.so for ANDROID_ABIS into jniLibs
-	$(call build_cshared,RELEASE,$(GO_RELEASE_FLAGS))
+	cd "$(REPO_ROOT)" && $(GO) run $(NDKBUILD_PKG) $(NDKBUILD_FLAGS) -release
 
 debug: check-gradle so-debug ## Full debug build (c-shared .so + debug APK)
 	@echo "==> Building DEBUG APK..."

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/internal/vksurface"
 	"github.com/banditmoscow1337/nativeforms/platform"
 	"github.com/banditmoscow1337/nativeforms/render"
 	"github.com/banditmoscow1337/nativeforms/software"
@@ -40,8 +41,13 @@ func (w *WaylandWindow) appStart() error {
 		return err
 	}
 	w.portal = portalAvailable()
+	if !w.portal {
+		w.dialogKind, w.dialogHelper = fallbackDialogHelper()
+	}
 	w.repeatRate, w.repeatDelay = 25, 600
-	selection, err := software.Open(w.Options.Graphics, nil)
+	selection, err := software.Open(w.Options.Graphics, func() (render.Backend, error) {
+		return newWaylandVulkanBackend(w.wlDisplayPtr, w.wlSurfacePtr, platform.PixelSize(w.width, w.scale), platform.PixelSize(w.height, w.scale))
+	})
 	if err != nil {
 		return err
 	}
@@ -54,6 +60,9 @@ func (w *WaylandWindow) appStart() error {
 	w.lastFrame = time.Now()
 	if w.Options.Scale > 0 && w.Options.Scale <= 8 {
 		w.Manager.SetDisplayScale(w.Options.Scale)
+	}
+	if w.Manager.FontContext() == nil {
+		w.Manager.SetFontContext(LoadSystemFonts())
 	}
 	w.Manager.SetInteractive(true)
 	w.Manager.SetWakeHandler(w.app.wake)
@@ -111,7 +120,7 @@ func (w *WaylandWindow) appStep(read bool) (time.Time, error) {
 			w.dispatchKey(w.repeatCode, true, true)
 			w.repeatAt = time.Now().Add(time.Second / time.Duration(max(1, w.repeatRate)))
 		}
-		if !w.hidden.Load() && w.paintAvailable() && (w.Manager.NeedsFrame() || w.framebuffer == nil) {
+		if !w.hidden.Load() && w.paintAvailable() && (w.Manager.NeedsFrame() || !w.firstFrameDone) {
 			if err := w.paint(); err != nil {
 				return time.Time{}, err
 			}
@@ -166,6 +175,9 @@ func (w *WaylandWindow) paintAvailable() bool {
 	if !w.ready || w.width < 1 || w.height < 1 {
 		return false
 	}
+	if _, ok := w.renderer.(*vksurface.Backend); ok {
+		return true
+	}
 	for _, buffer := range w.current {
 		if buffer == nil || !buffer.busy {
 			return true
@@ -178,6 +190,36 @@ func (w *WaylandWindow) paint() error {
 	pw, ph := platform.PixelSize(w.width, w.scale), platform.PixelSize(w.height, w.scale)
 	if pw < 1 || ph < 1 || pw > 16384 || ph > 16384 || int64(pw)*int64(ph) > 64*1024*1024 {
 		return fmt.Errorf("wayland: invalid window dimensions")
+	}
+	uiScale := w.uiScale()
+	logicalW := platform.LogicalSize(w.width, uiScale)
+	logicalH := platform.LogicalSize(w.height, uiScale)
+	renderScale := min(w.scale*uiScale, 8)
+	var frame ui.Frame
+	var trace *ui.FrameTrace
+	hasFrame := false
+	if gpu, ok := w.renderer.(*vksurface.Backend); ok {
+		now := time.Now()
+		w.Manager.BeginFrame(logicalW, logicalH, now.Sub(w.lastFrame).Seconds())
+		w.lastFrame = now
+		w.firstFrameDone = true
+		trace = w.Manager.FrameTrace()
+		frame = w.Manager.Frame()
+		hasFrame = true
+		gpu.SetDrawableSize(pw, ph)
+		err := gpu.RenderAtScale(frame, nil, renderScale)
+		trace.RecordRenderStats(gpu.RenderStats())
+		if err == nil {
+			trace.RecordDamage(pw, ph)
+			trace.Finish("hardware/vulkan", w.fallbackReason)
+			return nil
+		}
+		w.fallbackReason = err.Error()
+		fallback, fbErr := render.Failover(gpu, err, func() (render.Backend, error) { return software.New(), nil })
+		if fbErr != nil {
+			return fmt.Errorf("wayland: Vulkan fallback: %w", fbErr)
+		}
+		w.renderer = fallback
 	}
 	if w.framebuffer == nil || w.framebuffer.Bounds().Dx() != pw || w.framebuffer.Bounds().Dy() != ph {
 		w.retireBuffers()
@@ -201,7 +243,6 @@ func (w *WaylandWindow) paint() error {
 	if buffer == nil {
 		return nil
 	} // Wait for wl_buffer.release before reusing memory.
-	uiScale := w.uiScale()
 	if w.lastUIScale != uiScale {
 		w.lastUIScale = uiScale
 		w.prevList = nil
@@ -212,14 +253,14 @@ func (w *WaylandWindow) paint() error {
 			}
 		}
 	}
-	logicalW := platform.LogicalSize(w.width, uiScale)
-	logicalH := platform.LogicalSize(w.height, uiScale)
-	renderScale := min(w.scale*uiScale, 8)
-	now := time.Now()
-	w.Manager.BeginFrame(logicalW, logicalH, now.Sub(w.lastFrame).Seconds())
-	w.lastFrame = now
-	trace := w.Manager.FrameTrace()
-	frame := w.Manager.Frame()
+	if !hasFrame {
+		now := time.Now()
+		w.Manager.BeginFrame(logicalW, logicalH, now.Sub(w.lastFrame).Seconds())
+		w.lastFrame = now
+		w.firstFrameDone = true
+		trace = w.Manager.FrameTrace()
+		frame = w.Manager.Frame()
+	}
 	rasterStart := trace.Start()
 	var dirty image.Rectangle
 	if regionRenderer, ok := w.renderer.(interface {

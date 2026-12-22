@@ -36,13 +36,13 @@ type TrayOptions = platform.TrayOptions
 type Options struct {
 	Title               string
 	Width, Height       int  // Logical client dimensions; zero uses 800x600.
-	X, Y                int  // Optional top-left screen position in logical points.
-	HasPosition         bool // Forces positioning at (X, Y) even when both are 0.
+	X, Y                int  // Optional top-left screen position in logical points (no-op on Wayland).
+	HasPosition         bool // Forces positioning at (X, Y) even when both are 0 (no-op on Wayland).
 	MinWidth, MinHeight int  // Optional minimum logical client size.
 	Frameless           bool // Disables standard OS window decorations (titlebar and borders).
 	HideWindowControls  bool // Hides standard window control buttons (close/minimize/zoom).
-	Floating            bool // Places the window above normal application windows.
-	PopoverWindow       bool // Floating, transient window across all Spaces (hidden from Mission Control).
+	Floating            bool // Places the window above normal application windows (no-op on Wayland).
+	PopoverWindow       bool // Floating, transient window across all Spaces (no-op on Wayland).
 	OnReady             func(Window)
 	OnFilesDropped      func([]string)
 	// OnCloseRequest runs on the UI goroutine when the user asks to close the
@@ -71,6 +71,8 @@ type appDriver interface {
 	TrayAnchor() (ui.Rect, bool)
 	SetTrayTitle(title string)
 	OnDeepLink(fn func(uri string))
+	DarkMode() bool
+	OnThemeChanged(fn func(dark bool))
 }
 
 // NewApp creates a desktop [App] backed by the current OS windowing driver.
@@ -132,6 +134,24 @@ func (a *App) SetTrayTitle(title string) {
 func (a *App) OnDeepLink(fn func(uri string)) {
 	if a != nil && a.driver != nil {
 		a.driver.OnDeepLink(fn)
+	}
+}
+
+// DarkMode reports whether the operating system currently prefers a dark
+// appearance. Applications can opt in to live updates via [App.OnThemeChanged].
+func (a *App) DarkMode() bool {
+	if a == nil || a.driver == nil {
+		return false
+	}
+	return a.driver.DarkMode()
+}
+
+// OnThemeChanged registers a callback invoked on the UI goroutine whenever the
+// operating system switches between dark and light appearance. Passing nil
+// clears the handler.
+func (a *App) OnThemeChanged(fn func(dark bool)) {
+	if a != nil && a.driver != nil {
+		a.driver.OnThemeChanged(fn)
 	}
 }
 

@@ -1,7 +1,6 @@
 package android
 
 import (
-	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -93,26 +92,6 @@ func (g *fakeGPUBackend) Close() error {
 }
 
 var _ gpuBackend = (*fakeGPUBackend)(nil)
-
-func TestEmbeddedSPIRVShaders(t *testing.T) {
-	const spirvMagic uint32 = 0x07230203
-	shaders := map[string][]byte{
-		"native.vert.spv":       nativeVertSPV,
-		"native_atlas.frag.spv": nativeAtlasFragSPV,
-		"native_image.frag.spv": nativeImageFragSPV,
-	}
-	for name, data := range shaders {
-		if len(data) < 20 {
-			t.Fatalf("%s too small: %d bytes", name, len(data))
-		}
-		if len(data)%4 != 0 {
-			t.Fatalf("%s length %d is not 4-byte aligned", name, len(data))
-		}
-		if got := binary.LittleEndian.Uint32(data[:4]); got != spirvMagic {
-			t.Fatalf("%s magic = 0x%08x, want 0x%08x", name, got, spirvMagic)
-		}
-	}
-}
 
 func TestImageToPremultipliedRGBAAndBatchFontDetection(t *testing.T) {
 	if _, _, _, err := imageToPremultipliedRGBA(nil); err == nil {

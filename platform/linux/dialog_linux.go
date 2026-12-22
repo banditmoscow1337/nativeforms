@@ -3,9 +3,12 @@
 package linux
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +25,10 @@ var _ platform.FileDialogs = (*WaylandWindow)(nil)
 var (
 	portalProbeOnce   sync.Once
 	portalProbeResult bool
+
+	dialogHelperOnce sync.Once
+	dialogHelperKind string
+	dialogHelperBin  string
 )
 
 func portalAvailable() bool {
@@ -35,6 +42,103 @@ func portalAvailable() bool {
 		portalProbeResult = err == nil
 	})
 	return portalProbeResult
+}
+
+func fallbackDialogHelper() (string, string) {
+	dialogHelperOnce.Do(func() {
+		for _, candidate := range []string{"zenity", "kdialog"} {
+			if bin, err := exec.LookPath(candidate); err == nil && bin != "" {
+				dialogHelperKind = candidate
+				dialogHelperBin = bin
+				return
+			}
+		}
+	})
+	return dialogHelperKind, dialogHelperBin
+}
+
+func buildFallbackDialogArgs(kind, name string, save, folder bool) []string {
+	switch kind {
+	case "zenity":
+		args := []string{"--file-selection"}
+		switch {
+		case folder:
+			args = append(args, "--directory", "--title=Open project folder")
+		case save:
+			args = append(args, "--save", "--confirm-overwrite", "--title=Save file")
+			if name != "" {
+				args = append(args, "--filename="+name)
+			}
+		default:
+			args = append(args, "--title=Open file")
+		}
+		return args
+	case "kdialog":
+		switch {
+		case folder:
+			return []string{"--getexistingdirectory", ".", "--title", "Open project folder"}
+		case save:
+			target := name
+			if target == "" {
+				target = "."
+			}
+			return []string{"--getsavefilename", target, "--title", "Save file"}
+		default:
+			return []string{"--getopenfilename", ".", "--title", "Open file"}
+		}
+	default:
+		return nil
+	}
+}
+
+func runFallbackFileDialog(kind, binPath, name string, save, folder bool, pump func() error) (string, error) {
+	args := buildFallbackDialogArgs(kind, name, save, folder)
+	if binPath == "" || len(args) == 0 {
+		return "", platform.Unsupported("linux", platform.FeatureFileDialog)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		out []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		cmd := exec.CommandContext(ctx, binPath, args...)
+		out, err := cmd.Output()
+		ch <- result{out: out, err: err}
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(res.err, &exitErr) && exitErr.ExitCode() == 1 {
+					return "", nil
+				}
+				return "", fmt.Errorf("linux: %s dialog: %w", kind, res.err)
+			}
+			selected := strings.TrimRight(string(res.out), "\r\n")
+			if selected == "" {
+				return "", nil
+			}
+			if folder {
+				if err := validatePortalFolder(selected); err != nil {
+					return "", err
+				}
+			}
+			return selected, nil
+		case <-ticker.C:
+			if pump != nil {
+				if err := pump(); err != nil {
+					cancel()
+					return "", err
+				}
+			}
+		}
+	}
 }
 func portalChooserOptions(token, name string, save, folder bool) (string, string, map[string]dbValue) {
 	options := map[string]dbValue{"handle_token": {"s", token}, "modal": {"b", true}}
@@ -155,7 +259,7 @@ func (w *X11Window) fileDialog(name string, save, folder bool) (string, error) {
 	if w == nil || w.conn == nil || w.modal {
 		return "", fmt.Errorf("x11: file dialog needs an available running window")
 	}
-	if !w.portal {
+	if !w.portal && w.dialogHelper == "" {
 		return "", platform.Unsupported("x11", platform.FeatureFileDialog)
 	}
 	w.modal = true
@@ -164,7 +268,7 @@ func (w *X11Window) fileDialog(name string, save, folder bool) (string, error) {
 		w.ime.focusOut()
 	}
 	w.compose.reset(w.manager)
-	return portalFile(fmt.Sprintf("x11:%x", w.id), name, save, folder, func() error {
+	pump := func() error {
 		if w.closeRequested.Load() {
 			return fmt.Errorf("x11: window closed")
 		}
@@ -181,7 +285,11 @@ func (w *X11Window) fileDialog(name string, save, folder bool) (string, error) {
 			return err
 		}
 		return w.clipboardDispatch(packet)
-	})
+	}
+	if w.portal {
+		return portalFile(fmt.Sprintf("x11:%x", w.id), name, save, folder, pump)
+	}
+	return runFallbackFileDialog(w.dialogKind, w.dialogHelper, name, save, folder, pump)
 }
 
 // OpenFile opens an XDG desktop portal file-open dialog for w.
@@ -196,7 +304,7 @@ func (w *WaylandWindow) fileDialog(name string, save, folder bool) (string, erro
 	if w == nil || w.wire == nil || w.modal {
 		return "", fmt.Errorf("wayland: file dialog needs an available running window")
 	}
-	if !w.portal {
+	if !w.portal && w.dialogHelper == "" {
 		return "", platform.Unsupported("wayland", platform.FeatureFileDialog)
 	}
 	w.modal = true
@@ -206,7 +314,7 @@ func (w *WaylandWindow) fileDialog(name string, save, folder bool) (string, erro
 	if err := w.syncTextInput(false); err != nil {
 		return "", err
 	}
-	return portalFile("", name, save, folder, func() error {
+	pump := func() error {
 		if w.closing.Load() {
 			return fmt.Errorf("wayland: window closed")
 		}
@@ -223,5 +331,9 @@ func (w *WaylandWindow) fileDialog(name string, save, folder bool) (string, erro
 			return err
 		}
 		return w.handle(object, opcode, payload)
-	})
+	}
+	if w.portal {
+		return portalFile("", name, save, folder, pump)
+	}
+	return runFallbackFileDialog(w.dialogKind, w.dialogHelper, name, save, folder, pump)
 }

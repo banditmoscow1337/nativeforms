@@ -11,6 +11,26 @@ import (
 	ui "github.com/banditmoscow1337/nativeforms/core"
 )
 
+func utf16OffsetToRuneIndex(text string, utf16Offset int) int {
+	if utf16Offset <= 0 {
+		return 0
+	}
+	units := 0
+	runes := 0
+	for _, r := range text {
+		if units >= utf16Offset {
+			return runes
+		}
+		if r > 0xffff {
+			units += 2
+		} else {
+			units++
+		}
+		runes++
+	}
+	return runes
+}
+
 func (w *Window) composition(hwnd, flags uintptr) {
 	context := call(win.immGetContext, hwnd)
 	if context == 0 {
@@ -37,8 +57,18 @@ func (w *Window) composition(hwnd, flags uintptr) {
 	if flags&gcsResultStr != 0 {
 		w.manager.HandleEvent(ui.Event{Type: ui.CompositionEnd, Text: read(gcsResultStr)})
 	}
-	if flags&gcsCompStr != 0 {
-		w.manager.HandleEvent(ui.Event{Type: ui.CompositionUpdate, Text: read(gcsCompStr)})
+	if flags&(gcsCompStr|gcsCursorPos) != 0 {
+		text := read(gcsCompStr)
+		ev := ui.Event{Type: ui.CompositionUpdate, Text: text}
+		if flags&gcsCursorPos != 0 || text != "" {
+			if pos := int32(call(win.immGetComposition, context, gcsCursorPos, 0, 0)); pos >= 0 {
+				cursor := utf16OffsetToRuneIndex(text, int(pos&0xffff))
+				ev.CompositionSelection = true
+				ev.CompositionCursor = cursor
+				ev.CompositionAnchor = cursor
+			}
+		}
+		w.manager.HandleEvent(ev)
 	}
 	w.placeCandidateWithContext(context)
 }

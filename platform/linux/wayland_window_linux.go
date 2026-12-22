@@ -15,15 +15,17 @@ import (
 
 // WaylandOptions configures a native Wayland [WaylandWindow] created by [NewWayland].
 type WaylandOptions struct {
-	Title              string
-	Width, Height      int
-	Scale              float32
-	Frameless          bool
-	HideWindowControls bool
-	OnReady            func(*WaylandWindow)
-	OnFilesDropped     func([]string)
-	OnCloseRequest     func(*WaylandWindow) platform.CloseAction
-	Graphics           render.Kind
+	Title               string
+	Width, Height       int
+	MinWidth, MinHeight int
+	Scale               float32
+	Frameless           bool
+	HideWindowControls  bool
+	OnReady             func(*WaylandWindow)
+	OnFilesDropped      func([]string)
+	OnCloseRequest      func(*WaylandWindow) platform.CloseAction
+	OnFocusChanged      func(focused bool)
+	Graphics            render.Kind
 }
 
 // WaylandWindow hosts a [github.com/banditmoscow1337/nativeforms/core.Manager]
@@ -45,9 +47,12 @@ type WaylandWindow struct {
 	prevDamage                                                           image.Rectangle
 	renderer                                                             render.Backend
 	fallbackReason                                                       string
+	wlDisplayPtr, wlSurfacePtr                                           uintptr
+	firstFrameDone                                                       bool
 	buffers                                                              map[uint32]*wlBuffer
 	current                                                              [2]*wlBuffer
 	ready                                                                bool
+	maximized, activated                                                 bool
 	closing                                                              atomic.Bool
 	hidden                                                               atomic.Bool
 	lastFrame                                                            time.Time
@@ -63,6 +68,7 @@ type WaylandWindow struct {
 	repeatAt                                                             time.Time
 	repeatRate, repeatDelay                                              int
 	modal, portal                                                        bool
+	dialogKind, dialogHelper                                             string
 	textManager, textInput                                               uint32
 	input                                                                wlTextInput
 	dataManager, dataDevice, ownSource, serial, dragOffer                uint32
@@ -153,14 +159,18 @@ func (w *WaylandWindow) Minimize() {
 	})
 }
 
-// Maximize requests that the Wayland compositor maximize w via xdg_toplevel.set_maximized.
+// Maximize toggles w between maximized and unmaximized states via xdg_toplevel.
 func (w *WaylandWindow) Maximize() {
 	if w == nil || w.app == nil {
 		return
 	}
 	w.app.Post(func() {
 		if w.wire != nil && w.toplevel != 0 && !w.closing.Load() {
-			_ = w.wire.send(w.toplevel, 9, nil) // xdg_toplevel.set_maximized
+			opcode := uint16(9) // xdg_toplevel.set_maximized
+			if w.maximized {
+				opcode = 10 // xdg_toplevel.unset_maximized
+			}
+			_ = w.wire.send(w.toplevel, opcode, nil)
 		}
 	})
 }
@@ -196,6 +206,7 @@ func (w *WaylandWindow) SetMinSize(width, height int) {
 	if height < 0 {
 		height = 0
 	}
+	w.Options.MinWidth, w.Options.MinHeight = width, height
 	if w.app != nil {
 		w.app.Post(func() {
 			if w.wire != nil && w.toplevel != 0 && !w.closing.Load() {
@@ -212,7 +223,7 @@ func (w *WaylandWindow) Capabilities() platform.Capabilities {
 	c.Clipboard = w.dataDevice != 0
 	c.DragDrop = w.dataDevice != 0
 	c.IME = w.textInput != 0
-	c.FileDialog = w.portal
+	c.FileDialog = w.portal || w.dialogHelper != ""
 	return c
 }
 

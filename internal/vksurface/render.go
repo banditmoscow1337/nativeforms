@@ -1,6 +1,4 @@
-//go:build android && cgo
-
-package android
+package vksurface
 
 import (
 	"fmt"
@@ -14,7 +12,7 @@ import (
 	"github.com/banditmoscow1337/nativeforms/render"
 )
 
-func (b *androidVulkanBackend) prepareSlot(slot *vkFrameSlot, bytes int) error {
+func (b *Backend) prepareSlot(slot *frameSlot, bytes int) error {
 	waitStart := time.Now()
 	if rc := vk.VkWaitForFences(b.device, 1, &slot.fence, 1, ^uint64(0)); rc != vk.VK_SUCCESS {
 		return fmt.Errorf("vulkan: vkWaitForFences: %d: %w", rc, render.ErrDeviceLost)
@@ -40,14 +38,19 @@ func (b *androidVulkanBackend) prepareSlot(slot *vkFrameSlot, bytes int) error {
 	return nil
 }
 
-func (b *androidVulkanBackend) RenderAtScale(frame ui.Frame, _ *image.RGBA, scale float32) error {
+// RenderAtScale builds GPU batches for frame and presents them to the attached
+// Vulkan swapchain. The destination *image.RGBA parameter is ignored.
+func (b *Backend) RenderAtScale(frame ui.Frame, _ *image.RGBA, scale float32) error {
 	b.stats = ui.RenderStats{}
-	if b.device == 0 || b.surface == 0 || frame.Width <= 0 || frame.Height <= 0 || !(scale > 0 && scale <= 8) {
+	if b == nil || b.device == 0 || b.surface == 0 || frame.Width <= 0 || frame.Height <= 0 || !(scale > 0 && scale <= 8) {
 		return fmt.Errorf("vulkan: invalid frame or detached surface: %w", render.ErrUnavailable)
 	}
 	if b.swapchain == 0 || b.swapchainDirty {
 		if err := b.recreateSwapchain(b.pixelWidth, b.pixelHeight); err != nil {
 			return err
+		}
+		if b.swapchain == 0 {
+			return nil
 		}
 	}
 
@@ -78,7 +81,7 @@ func (b *androidVulkanBackend) RenderAtScale(frame ui.Frame, _ *image.RGBA, scal
 	b.stats.MaskAtlasFallbacks = b.masks.Overflows() - prevOverflows
 
 	b.serial++
-	slot := &b.slots[(b.serial-1)%gpuFramesInFlight]
+	slot := &b.slots[(b.serial-1)%FramesInFlight]
 
 	start = time.Now()
 	bytes := len(mesh.Vertices) * int(unsafe.Sizeof(ui.Vertex{}))
@@ -135,6 +138,9 @@ func (b *androidVulkanBackend) RenderAtScale(frame ui.Frame, _ *image.RGBA, scal
 	if rc == vk.VK_ERROR_OUT_OF_DATE_KHR {
 		if err := b.recreateSwapchain(b.pixelWidth, b.pixelHeight); err != nil {
 			return err
+		}
+		if b.swapchain == 0 {
+			return nil
 		}
 		rc = vk.VkAcquireNextImageKHR(b.device, b.swapchain, ^uint64(0), slot.imgAvailable, 0, &imgIdx)
 	}

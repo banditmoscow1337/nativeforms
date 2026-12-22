@@ -39,6 +39,22 @@ func windowProc(hwnd, msg, wp, lp uintptr) (result uintptr) {
 			case wmAppWake:
 				trayApp.wakePending.Store(false)
 				return 0
+			case wmCopyData:
+				if trayApp.handleCopyData(lp) {
+					if trayApp.queue.Drain() {
+						call(win.postQuit, 0)
+					}
+					return 1
+				}
+				return 0
+			case wmSettingChange:
+				if isThemeSettingChange(lp) {
+					trayApp.refreshTheme()
+					if trayApp.queue.Drain() {
+						call(win.postQuit, 0)
+					}
+				}
+				return 0
 			case wmTrayCallback:
 				switch uint32(lp) {
 				case wmLeftUp:
@@ -84,6 +100,43 @@ func (w *Window) finishInput(hwnd uintptr) {
 
 func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	switch msg {
+	case wmGetMinMaxInfo:
+		if lp != 0 {
+			if minW, minH, ok := w.minTrackSize(); ok {
+				mmi := (*minMaxInfo)(unsafe.Add(nil, lp))
+				if minW > 0 {
+					mmi.MinTrackSize.X = minW
+				}
+				if minH > 0 {
+					mmi.MinTrackSize.Y = minH
+				}
+				return 0
+			}
+		}
+	case wmCopyData:
+		if w.app != nil && w.app.handleCopyData(lp) {
+			w.finishInput(hwnd)
+			return 1
+		}
+	case wmSettingChange:
+		if w.app != nil && isThemeSettingChange(lp) {
+			w.inEvent = true
+			w.app.refreshTheme()
+			w.inEvent = false
+			w.finishInput(hwnd)
+		}
+	case wmActivate:
+		focused := (wp & 0xffff) != 0
+		if focused != w.focused {
+			w.focused = focused
+			if w.options.OnFocusChanged != nil {
+				w.inEvent = true
+				w.options.OnFocusChanged(focused)
+				w.inEvent = false
+				w.finishInput(hwnd)
+			}
+		}
+		return 0
 	case wmNcCalcSize:
 		if w.frameless.Load() {
 			if wp != 0 && lp != 0 && win.isZoomed != 0 && call(win.isZoomed, hwnd) != 0 {

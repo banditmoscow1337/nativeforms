@@ -1,6 +1,4 @@
-//go:build android && cgo
-
-package android
+package vksurface
 
 import (
 	"fmt"
@@ -9,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/banditmoscow1337/minivk/vk"
+	ui "github.com/banditmoscow1337/nativeforms/core"
 	"github.com/banditmoscow1337/nativeforms/font"
 	"github.com/banditmoscow1337/nativeforms/render"
 )
@@ -25,7 +24,71 @@ type vkTexture struct {
 	last          uint64
 }
 
-func (b *androidVulkanBackend) createHostBuffer(size uint64, usage uint32) (buf, mem uint64, mapped unsafe.Pointer, err error) {
+func batchUsesBitmapFont(vertices []ui.Vertex, batch render.Batch) bool {
+	const solidThreshold = float32(1.0 / AtlasSize)
+	end := min(len(vertices), batch.First+batch.Count)
+	for i := batch.First; i < end; i++ {
+		if vertices[i].U > solidThreshold || vertices[i].V > solidThreshold {
+			return true
+		}
+	}
+	return false
+}
+
+func imageToPremultipliedRGBA(source image.Image) ([]byte, int, int, error) {
+	if source == nil {
+		return nil, 0, 0, fmt.Errorf("vulkan: nil image")
+	}
+	b := source.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil, 0, 0, fmt.Errorf("vulkan: empty texture")
+	}
+	if rgba, ok := source.(*image.RGBA); ok && b.Min == (image.Point{}) && rgba.Stride == w*4 {
+		return rgba.Pix[:w*h*4], w, h, nil
+	}
+	if res, ok := source.(*ui.ImageResource); ok {
+		if raw := res.Pixels(); len(raw) == w*h*4 {
+			return raw, w, h, nil
+		}
+	}
+	pixels := make([]byte, w*h*4)
+	switch src := source.(type) {
+	case *image.NRGBA:
+		for y := 0; y < h; y++ {
+			so := src.PixOffset(b.Min.X, b.Min.Y+y)
+			do := y * w * 4
+			row := src.Pix[so : so+w*4]
+			dst := pixels[do : do+w*4]
+			for i := 0; i < len(row); i += 4 {
+				a := uint32(row[i+3])
+				dst[i] = byte((uint32(row[i])*a + 127) / 255)
+				dst[i+1] = byte((uint32(row[i+1])*a + 127) / 255)
+				dst[i+2] = byte((uint32(row[i+2])*a + 127) / 255)
+				dst[i+3] = byte(a)
+			}
+		}
+	case *ui.ImageResource:
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
+				i := (y*w + x) * 4
+				pixels[i], pixels[i+1], pixels[i+2], pixels[i+3] = c.R, c.G, c.B, c.A
+			}
+		}
+	default:
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, g, bl, a := source.At(x, y).RGBA()
+				i := ((y-b.Min.Y)*w + x - b.Min.X) * 4
+				pixels[i], pixels[i+1], pixels[i+2], pixels[i+3] = byte(r>>8), byte(g>>8), byte(bl>>8), byte(a>>8)
+			}
+		}
+	}
+	return pixels, w, h, nil
+}
+
+func (b *Backend) createHostBuffer(size uint64, usage uint32) (buf, mem uint64, mapped unsafe.Pointer, err error) {
 	info := vk.VkBufferCreateInfo{
 		SType:       vk.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
 		Size:        size,
@@ -64,7 +127,7 @@ func (b *androidVulkanBackend) createHostBuffer(size uint64, usage uint32) (buf,
 	return buf, mem, mapped, nil
 }
 
-func (b *androidVulkanBackend) ensureStaging(size uint64) error {
+func (b *Backend) ensureStaging(size uint64) error {
 	if size <= b.stagingCap && b.stagingBuf != 0 {
 		return nil
 	}
@@ -84,7 +147,7 @@ func (b *androidVulkanBackend) ensureStaging(size uint64) error {
 	return nil
 }
 
-func (b *androidVulkanBackend) allocateDescriptorSet(view, sampler uint64) (uint64, error) {
+func (b *Backend) allocateDescriptorSet(view, sampler uint64) (uint64, error) {
 	layout := b.setLayout
 	alloc := vk.VkDescriptorSetAllocateInfo{
 		SType:              vk.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -114,7 +177,7 @@ func (b *androidVulkanBackend) allocateDescriptorSet(view, sampler uint64) (uint
 	return set, nil
 }
 
-func (b *androidVulkanBackend) createTexture(width, height int, format uint32) (vkTexture, error) {
+func (b *Backend) createTexture(width, height int, format uint32) (vkTexture, error) {
 	info := vk.VkImageCreateInfo{
 		SType:         vk.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
 		ImageType:     vk.VK_IMAGE_TYPE_2D,
@@ -199,7 +262,7 @@ func (b *androidVulkanBackend) createTexture(width, height int, format uint32) (
 	}, nil
 }
 
-func (b *androidVulkanBackend) destroyTexture(t *vkTexture) {
+func (b *Backend) destroyTexture(t *vkTexture) {
 	if t == nil || t.image == 0 {
 		return
 	}
@@ -221,7 +284,7 @@ func (b *androidVulkanBackend) destroyTexture(t *vkTexture) {
 	*t = vkTexture{}
 }
 
-func (b *androidVulkanBackend) uploadTextureRegion(dstImage uint64, x, y, w, h, bpp int, pixels []byte, srcStride int, initial bool) error {
+func (b *Backend) uploadTextureRegion(dstImage uint64, x, y, w, h, bpp int, pixels []byte, srcStride int, initial bool) error {
 	rowBytes := w * bpp
 	totalBytes := uint64(rowBytes * h)
 	if totalBytes == 0 {
@@ -314,12 +377,12 @@ func (b *androidVulkanBackend) uploadTextureRegion(dstImage uint64, x, y, w, h, 
 	return nil
 }
 
-func (b *androidVulkanBackend) initMaskAtlasWhiteTexel() error {
+func (b *Backend) initMaskAtlasWhiteTexel() error {
 	opaque := [4]byte{255, 255, 255, 255}
 	return b.uploadTextureRegion(b.maskTex.image, 0, 0, 2, 2, 1, opaque[:], 2, !b.maskInitialized)
 }
 
-func (b *androidVulkanBackend) uploadMasks() {
+func (b *Backend) uploadMasks() {
 	updates := b.masks.UpdatesSince(b.maskUpdates)
 	if len(updates) == 0 {
 		return
@@ -347,7 +410,7 @@ func (b *androidVulkanBackend) uploadMasks() {
 	b.maskUpdates = b.masks.UpdateCount()
 }
 
-func (b *androidVulkanBackend) ensureFullAtlas() error {
+func (b *Backend) ensureFullAtlas() error {
 	if b.atlasLoaded {
 		return nil
 	}
@@ -370,7 +433,7 @@ func (b *androidVulkanBackend) ensureFullAtlas() error {
 	return nil
 }
 
-func (b *androidVulkanBackend) imageTexture(batch render.Batch) (vkTexture, error) {
+func (b *Backend) imageTexture(batch render.Batch) (vkTexture, error) {
 	if batch.Image == nil {
 		return vkTexture{}, fmt.Errorf("vulkan: image batch has no resource")
 	}
@@ -387,7 +450,7 @@ func (b *androidVulkanBackend) imageTexture(batch render.Batch) (vkTexture, erro
 	}
 	for oldKey, oldItem := range b.images {
 		if oldKey.ID == batch.Texture.ID && oldKey.Version < batch.Texture.Version &&
-			oldItem.last+gpuFramesInFlight <= b.serial && oldItem.width == w && oldItem.height == h {
+			oldItem.last+FramesInFlight <= b.serial && oldItem.width == w && oldItem.height == h {
 			if err := b.uploadTextureRegion(oldItem.image, 0, 0, w, h, 4, pixels, w*4, false); err == nil {
 				delete(b.images, oldKey)
 				oldItem.last = b.serial
@@ -415,13 +478,13 @@ func (b *androidVulkanBackend) imageTexture(batch render.Batch) (vkTexture, erro
 	return tex, nil
 }
 
-func (b *androidVulkanBackend) trimImages() {
-	if !b.imagesDirty && b.usedBytes <= gpuTextureBudget {
+func (b *Backend) trimImages() {
+	if !b.imagesDirty && b.usedBytes <= TextureBudget {
 		return
 	}
 	b.imagesDirty = false
 	for key, item := range b.images {
-		if item.last+gpuFramesInFlight > b.serial {
+		if item.last+FramesInFlight > b.serial {
 			continue
 		}
 		for otherKey := range b.images {
@@ -433,12 +496,12 @@ func (b *androidVulkanBackend) trimImages() {
 			}
 		}
 	}
-	for b.usedBytes > gpuTextureBudget {
+	for b.usedBytes > TextureBudget {
 		var oldest render.TextureKey
 		var found bool
 		var ts uint64
 		for key, item := range b.images {
-			if item.last+gpuFramesInFlight <= b.serial && (!found || item.last < ts) {
+			if item.last+FramesInFlight <= b.serial && (!found || item.last < ts) {
 				oldest, ts, found = key, item.last, true
 			}
 		}
@@ -452,11 +515,9 @@ func (b *androidVulkanBackend) trimImages() {
 	}
 }
 
-func (b *androidVulkanBackend) waitAllSlots() {
+func (b *Backend) waitAllSlots() {
 	if b.device == 0 {
 		return
 	}
 	vk.VkDeviceWaitIdle(b.device)
 }
-
-var _ image.Image = (*image.RGBA)(nil)

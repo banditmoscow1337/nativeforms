@@ -1,4 +1,7 @@
-package android
+// Package vksurface provides a shared zero-CGo Vulkan 1.0 swapchain renderer
+// over github.com/banditmoscow1337/minivk/vk for Android, Windows, and Linux
+// (X11 and Wayland) native window surfaces.
+package vksurface
 
 import _ "embed"
 

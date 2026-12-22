@@ -239,12 +239,31 @@ func (w *X11Window) handle(message []byte) bool {
 			kind = ui.PointerUp
 		}
 		w.manager.HandleEvent(ui.Event{Type: kind, Button: mouse, X: x, Y: y, Mods: mods})
-	case 10:
+	case 9: // FocusIn
+		if message[8] == 1 || message[8] == 2 {
+			break // Ignore NotifyGrab / NotifyUngrab.
+		}
+		if !w.focused {
+			w.focused = true
+			if w.options.OnFocusChanged != nil {
+				w.options.OnFocusChanged(true)
+			}
+		}
+	case 10: // FocusOut
+		if message[8] == 1 || message[8] == 2 {
+			break // Ignore NotifyGrab / NotifyUngrab.
+		}
 		w.compose.reset(w.manager)
 		if w.ime != nil {
 			w.ime.focusOut()
 		}
 		w.manager.ClearInteraction()
+		if w.focused {
+			w.focused = false
+			if w.options.OnFocusChanged != nil {
+				w.options.OnFocusChanged(false)
+			}
+		}
 	case 34:
 		if message[4] == 1 {
 			if err := w.readKeyboardMapping(); err != nil {

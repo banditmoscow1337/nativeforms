@@ -5,6 +5,7 @@ package windows
 import (
 	"fmt"
 	"syscall"
+	"time"
 	"unsafe"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
@@ -36,8 +37,72 @@ func (a *App) RemoveTray() {
 	a.runOnUI(a.syncTray)
 }
 
-// TrayAnchor returns false on Windows when shell tray icon bounds are not queried.
-func (a *App) TrayAnchor() (ui.Rect, bool) { return ui.Rect{}, false }
+// TrayAnchor returns the screen rectangle of the Windows notification area
+// icon in top-left logical coordinates when Shell_NotifyIconGetRect succeeds.
+func (a *App) TrayAnchor() (ui.Rect, bool) {
+	if a == nil || !a.running.Load() || win.shellNotifyIconGetRect == 0 {
+		return ui.Rect{}, false
+	}
+	query := func() (ui.Rect, bool) {
+		if !a.trayAdded || a.trayHWND == 0 {
+			return ui.Rect{}, false
+		}
+		a.trayIdent = notifyIconIdentifier{
+			Size: uint32(unsafe.Sizeof(notifyIconIdentifier{})),
+			HWND: a.trayHWND,
+			ID:   1,
+		}
+		a.trayRect = rect{}
+		hr, _, _ := syscall.SyscallN(
+			win.shellNotifyIconGetRect,
+			uintptr(unsafe.Pointer(&a.trayIdent)),
+			uintptr(unsafe.Pointer(&a.trayRect)),
+		)
+		keep(a)
+		if int32(hr) < 0 {
+			return ui.Rect{}, false
+		}
+		w := a.trayRect.Right - a.trayRect.Left
+		h := a.trayRect.Bottom - a.trayRect.Top
+		if w <= 0 || h <= 0 {
+			return ui.Rect{}, false
+		}
+		scale := float32(1)
+		if len(a.windows) > 0 && a.windows[0] != nil {
+			scale = a.windows[0].dpiScale()
+		}
+		return ui.Rect{
+			X: float32(a.trayRect.Left) / scale,
+			Y: float32(a.trayRect.Top) / scale,
+			W: float32(w) / scale,
+			H: float32(h) / scale,
+		}, true
+	}
+	if uint32(call(win.getCurrentThreadId)) == a.threadID.Load() {
+		return query()
+	}
+	type result struct {
+		r  ui.Rect
+		ok bool
+	}
+	ch := make(chan result, 1)
+	a.Post(func() {
+		r, ok := query()
+		ch <- result{r: r, ok: ok}
+	})
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case res := <-ch:
+			return res.r, res.ok
+		case <-ticker.C:
+			if !a.running.Load() || a.queue.Quitting() {
+				return ui.Rect{}, false
+			}
+		}
+	}
+}
 
 // SetTrayTitle updates the tray title/tooltip when a tray item is active.
 func (a *App) SetTrayTitle(title string) {

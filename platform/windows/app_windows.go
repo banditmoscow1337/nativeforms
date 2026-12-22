@@ -4,6 +4,7 @@ package windows
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -31,14 +32,19 @@ type App struct {
 	trayAdded    bool
 	trayHWND     uintptr
 	trayHostHWND uintptr
-	trayIcon     uintptr
-	deepLinkMu   sync.Mutex
-	onDeepLink   func(string)
+	trayIcon      uintptr
+	deepLinks     platform.DeepLinkQueue
+	themeMu       sync.Mutex
+	themeHandler  func(bool)
+	darkMode      atomic.Bool
+	darkModeKnown atomic.Bool
 
 	// Heap-allocated Win32 message & tray structs so stack moves never
 	// invalidate pointers passed to Win32 syscalls.
 	msg        message
 	nid        notifyIconData
+	trayIdent  notifyIconIdentifier
+	trayRect   rect
 	trayCursor point
 	iconInfo   iconInfo
 	iconBMI    bitmapInfo
@@ -120,15 +126,30 @@ func (a *App) Post(fn func()) { a.queue.Post(fn) }
 // It is safe for concurrent use.
 func (a *App) Quit() { a.queue.Quit() }
 
-// OnDeepLink registers a callback invoked when the application receives an
-// incoming deep-link URI. Passing nil clears the handler.
+// OnDeepLink registers a callback invoked on the Win32 UI thread when the
+// application receives an incoming deep-link URI. Any URIs received before a
+// handler is registered are queued and delivered once fn is set. Passing nil
+// clears the handler.
 func (a *App) OnDeepLink(fn func(uri string)) {
 	if a == nil {
 		return
 	}
-	a.deepLinkMu.Lock()
-	a.onDeepLink = fn
-	a.deepLinkMu.Unlock()
+	var run func(func())
+	if a.running.Load() {
+		run = a.runOnUI
+	}
+	a.deepLinks.SetHandler(fn, run)
+}
+
+func (a *App) dispatchDeepLink(rawURI string) {
+	if a == nil {
+		return
+	}
+	var run func(func())
+	if a.running.Load() {
+		run = a.runOnUI
+	}
+	a.deepLinks.Dispatch(rawURI, run)
 }
 
 func (a *App) runOnUI(fn func()) {
@@ -172,6 +193,15 @@ func (a *App) wake() {
 	}
 }
 
+func (a *App) needsDirectWrite() bool {
+	for _, w := range a.windows {
+		if w != nil && w.manager != nil && w.manager.FontContext() == nil {
+			return true
+		}
+	}
+	return len(a.windows) == 0
+}
+
 // Run locks the calling goroutine to an OS thread, opens registered windows,
 // and runs the Win32 message loop until [App.Quit] is called.
 func (a *App) Run() error {
@@ -194,6 +224,11 @@ func (a *App) Run() error {
 	classOnce.Do(registerWindowClass)
 	if classError != nil {
 		return classError
+	}
+	if a.needsDirectWrite() {
+		// Best-effort: if dwrite.dll is unavailable (e.g. stripped headless
+		// environment), windows fall back to pure-Go shaping + LoadSystemFonts.
+		_ = EnableDirectWrite()
 	}
 	// PeekMessage creates a queue even if the app starts without a window.
 	_, _, _ = syscall.SyscallN(win.peekMessage, uintptr(unsafe.Pointer(&a.msg)), 0, 0, 0, 0)
@@ -223,7 +258,11 @@ func (a *App) Run() error {
 			return err
 		}
 	}
+	a.darkMode.Store(querySystemDarkMode())
+	a.darkModeKnown.Store(true)
+	a.ensureTrayHostHWND()
 	a.syncTray()
+	a.dispatchLaunchArgs(os.Args[1:])
 	for !a.queue.Drain() {
 		for _, w := range a.windows {
 			w.manager.ProcessPending()

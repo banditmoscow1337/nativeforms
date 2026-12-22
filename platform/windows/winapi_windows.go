@@ -88,6 +88,27 @@ type iconInfo struct {
 	XHotspot, YHotspot   uint32
 	MaskBitmap, ColorBmp uintptr
 }
+type minMaxInfo struct {
+	_            structs.HostLayout
+	Reserved     point
+	MaxSize      point
+	MaxPosition  point
+	MinTrackSize point
+	MaxTrackSize point
+}
+type notifyIconIdentifier struct {
+	_        structs.HostLayout
+	Size     uint32
+	HWND     uintptr
+	ID       uint32
+	GUIDItem [16]byte
+}
+type copyDataStruct struct {
+	_      structs.HostLayout
+	DWData uintptr
+	CBData uint32
+	LPData uintptr
+}
 type notifyIconData struct {
 	_                structs.HostLayout
 	Size             uint32
@@ -104,7 +125,7 @@ type notifyIconData struct {
 }
 
 type functions struct {
-	user, kernel, gdi, imm, shell                                                                                     uintptr
+	user, kernel, gdi, imm, shell, advapi                                                                                     uintptr
 	createWindow, registerClass, defProc, getMessage, peekMessage, translateMessage, dispatchMessage, showWindow      uintptr
 	destroyWindow, postQuit, postMessage, postThreadMessage, getCurrentThreadId, beginPaint, endPaint, invalidateRect uintptr
 	getClientRect, screenToClient, clientToScreen, getDpi, setDpi, setWindowPos, setWindowLong, getWindowLong         uintptr
@@ -118,7 +139,8 @@ type functions struct {
 	createPopupMenu, destroyMenu, appendMenu, trackPopupMenu, setForegroundWindow, getCursorPos                       uintptr
 	getModuleHandle                                                                                                   uintptr
 	immGetContext, immReleaseContext, immGetComposition, immSetCandidate                                              uintptr
-	dragAcceptFiles, dragQueryFile, dragFinish, shellNotifyIcon                                                       uintptr
+	dragAcceptFiles, dragQueryFile, dragFinish, shellNotifyIcon, shellNotifyIconGetRect                               uintptr
+	regGetValue                                                                                                       uintptr
 }
 
 var win functions
@@ -250,6 +272,11 @@ func load() error {
 	win.setDpi, _ = syscall.GetProcAddress(syscall.Handle(win.user), "SetProcessDpiAwarenessContext")
 	win.getDpi, _ = syscall.GetProcAddress(syscall.Handle(win.user), "GetDpiForWindow")
 	win.adjustWindowRectForDpi, _ = syscall.GetProcAddress(syscall.Handle(win.user), "AdjustWindowRectExForDpi")
+	win.shellNotifyIconGetRect, _ = syscall.GetProcAddress(syscall.Handle(win.shell), "Shell_NotifyIconGetRect")
+	if advapi, advErr := open("advapi32.dll"); advErr == nil {
+		win.advapi = advapi
+		win.regGetValue, _ = syscall.GetProcAddress(syscall.Handle(advapi), "RegGetValueW")
+	}
 	return nil
 }
 
@@ -278,9 +305,11 @@ const (
 	wmClose                 = 0x0010
 	wmEraseBackground       = 0x0014
 	wmShowWindow            = 0x0018
+	wmSettingChange         = 0x001A
 	wmSetCursor             = 0x0020
 	wmGetMinMaxInfo         = 0x0024
 	wmWindowPosChanged      = 0x0047
+	wmCopyData              = 0x004A
 	wmDisplayChange         = 0x007E
 	wmNcCreate              = 0x0081
 	wmNcCalcSize            = 0x0083
@@ -332,6 +361,8 @@ const (
 	wsVisible               = 0x10000000
 	wsMinimize              = 0x20000000
 	wsPopup                 = 0x80000000
+	wsExTopmost             = 0x00000008
+	wsExToolWindow          = 0x00000080
 	cwUseDefault            = 0x80000000
 	swHide                  = 0
 	swNormal                = 1
@@ -365,7 +396,10 @@ const (
 	cfUnicodeText           = 13
 	gmemMoveable            = 0x0002
 	gcsCompStr              = 0x0008
+	gcsCursorPos            = 0x0080
 	gcsResultStr            = 0x0800
+	hkeyCurrentUser         = 0x80000001
+	rrfRtRegDword           = 0x00000010
 	cfsExclude              = 0x0080
 	nimAdd                  = 0x00000000
 	nimModify               = 0x00000001

@@ -4,6 +4,7 @@ package windows
 
 import (
 	"fmt"
+	"math"
 	"syscall"
 	"unsafe"
 
@@ -18,6 +19,17 @@ func (w *Window) windowStyle() uintptr {
 		return wsOverlapped | wsCaption | wsThickFrame | wsClipChildren | wsClipSiblings
 	}
 	return wsOverlappedWindow | wsClipChildren | wsClipSiblings
+}
+
+func (w *Window) windowExStyle() uintptr {
+	var ex uintptr
+	if w.options.Floating || w.options.PopoverWindow {
+		ex |= wsExTopmost
+	}
+	if w.options.PopoverWindow {
+		ex |= wsExToolWindow
+	}
+	return ex
 }
 
 func (w *Window) adjustRect(r *rect, style uintptr) bool {
@@ -218,20 +230,71 @@ func (w *Window) SetSize(width, height int) error {
 	return nil
 }
 
-// SetPosition moves the window's top-left corner to (x, y) in screen coordinates.
+func logicalToPhysicalPos(x, y int, dpiScale float32) (int32, int32) {
+	if !(dpiScale > 0 && dpiScale <= 8) {
+		dpiScale = 1
+	}
+	return int32(math.Round(float64(x) * float64(dpiScale))), int32(math.Round(float64(y) * float64(dpiScale)))
+}
+
+// SetPosition moves the window's top-left corner to (x, y) in logical screen coordinates.
 func (w *Window) SetPosition(x, y int) {
 	if w == nil {
 		return
 	}
+	w.options.X, w.options.Y = x, y
+	w.options.HasPosition = true
 	w.runOnUI(func() {
 		if hwnd := w.hwnd.Load(); hwnd != 0 && win.setWindowPos != 0 {
-			call(win.setWindowPos, hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoOwnerZOrder|swpNoActivate)
+			px, py := logicalToPhysicalPos(x, y, w.dpiScale())
+			call(win.setWindowPos, hwnd, 0, uintptr(px), uintptr(py), 0, 0, swpNoSize|swpNoZOrder|swpNoOwnerZOrder|swpNoActivate)
 		}
 	})
 }
 
-// SetMinSize stores minimum logical client dimensions.
-func (w *Window) SetMinSize(_, _ int) {}
+// SetMinSize sets the minimum logical client dimensions enforced via WM_GETMINMAXINFO.
+func (w *Window) SetMinSize(width, height int) {
+	if w == nil {
+		return
+	}
+	if width < 0 {
+		width = 0
+	}
+	if height < 0 {
+		height = 0
+	}
+	w.options.MinWidth, w.options.MinHeight = width, height
+	w.minWidth.Store(int32(width))
+	w.minHeight.Store(int32(height))
+}
+
+func (w *Window) minTrackSize() (int32, int32, bool) {
+	minW := int(w.minWidth.Load())
+	minH := int(w.minHeight.Load())
+	if minW <= 0 && minH <= 0 {
+		return 0, 0, false
+	}
+	scale := w.scale()
+	pw, ph := int32(0), int32(0)
+	if minW > 0 {
+		pw = int32(platform.PixelSize(minW, scale))
+	}
+	if minH > 0 {
+		ph = int32(platform.PixelSize(minH, scale))
+	}
+	if !w.frameless.Load() && (win.adjustWindowRectForDpi != 0 || win.adjustWindowRect != 0) {
+		w.scratchRect = rect{Right: pw, Bottom: ph}
+		if w.adjustRect(&w.scratchRect, w.windowStyle()) {
+			if minW > 0 {
+				pw = w.scratchRect.Right - w.scratchRect.Left
+			}
+			if minH > 0 {
+				ph = w.scratchRect.Bottom - w.scratchRect.Top
+			}
+		}
+	}
+	return pw, ph, true
+}
 
 func (w *Window) sizeClient(hwnd uintptr, width, height int) error {
 	scale := w.scale()

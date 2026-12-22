@@ -16,15 +16,21 @@ import (
 
 // X11Options configures a native X11 [X11Window] created by [NewX11].
 type X11Options struct {
-	Title              string
-	Width, Height      int
-	Scale              float32 // Zero uses the Xft.dpi setting, falling back to 96 DPI.
-	Frameless          bool
-	HideWindowControls bool
-	OnReady            func(*X11Window)
-	OnFilesDropped     func([]string)
-	OnCloseRequest     func(*X11Window) platform.CloseAction
-	Graphics           render.Kind
+	Title               string
+	Width, Height       int
+	X, Y                int
+	HasPosition         bool
+	MinWidth, MinHeight int
+	Scale               float32 // Zero uses the Xft.dpi setting, falling back to 96 DPI.
+	Frameless           bool
+	HideWindowControls  bool
+	Floating            bool
+	PopoverWindow       bool
+	OnReady             func(*X11Window)
+	OnFilesDropped      func([]string)
+	OnCloseRequest      func(*X11Window) platform.CloseAction
+	OnFocusChanged      func(focused bool)
+	Graphics            render.Kind
 }
 
 // X11Window hosts a [github.com/banditmoscow1337/nativeforms/core.Manager]
@@ -53,6 +59,7 @@ type X11Window struct {
 	request                                                       []byte
 	renderer                                                      render.Backend
 	fallbackReason                                                string
+	firstFrameDone                                                bool
 	lastFrame                                                     time.Time
 	closeRequested                                                atomic.Bool
 	hidden                                                        atomic.Bool
@@ -61,6 +68,11 @@ type X11Window struct {
 	lastReleaseTime                                               uint32
 	hadRelease                                                    bool
 	wmDelete, wmProtocols, motifHintsAtom                         uint32
+	wmChangeStateAtom, netWMStateAtom                             uint32
+	netWMStateMaxHorzAtom, netWMStateMaxVertAtom                  uint32
+	netWMStateAboveAtom, netWMStateSkipTaskbarAtom                uint32
+	netWMStateSkipPagerAtom, netWMStateStickyAtom                 uint32
+	focused                                                       bool
 	incrAtom                                                      uint32
 	transfers                                                     map[selectionKey]*selectionTransfer
 	peerRequests                                                  map[uint16]bool
@@ -74,6 +86,7 @@ type X11Window struct {
 	packetHave                                                    int
 	dnd                                                           x11DND
 	modal, portal                                                 bool
+	dialogKind, dialogHelper                                      string
 	compose                                                       composeState
 	ime                                                           *linuxIME
 	screenX, screenY                                              int
@@ -162,27 +175,139 @@ func (w *X11Window) WindowControlsVisible() bool {
 	return !w.options.HideWindowControls && !w.options.Frameless
 }
 
-// Minimize hides/unmaps w on the X11 server.
+const (
+	x11SubstructureNotifyMask   = uint32(1 << 19)
+	x11SubstructureRedirectMask = uint32(1 << 20)
+	x11IconicState              = uint32(3)
+	x11NetWMStateToggle         = uint32(2)
+)
+
+func buildX11ClientMessage(win, msgType, d0, d1, d2, d3, d4 uint32) [32]byte {
+	var ev [32]byte
+	ev[0] = 33 // ClientMessage
+	ev[1] = 32 // 32-bit format
+	le.PutUint32(ev[4:], win)
+	le.PutUint32(ev[8:], msgType)
+	le.PutUint32(ev[12:], d0)
+	le.PutUint32(ev[16:], d1)
+	le.PutUint32(ev[20:], d2)
+	le.PutUint32(ev[24:], d3)
+	le.PutUint32(ev[28:], d4)
+	return ev
+}
+
+func buildX11SendEvent(dest, mask uint32, ev [32]byte) []byte {
+	req := make([]byte, 44)
+	req[0] = 25 // SendEvent
+	req[1] = 0  // propagate = false
+	le.PutUint32(req[4:], dest)
+	le.PutUint32(req[8:], mask)
+	copy(req[12:], ev[:])
+	return req
+}
+
+func buildX11MinSizeHints(win uint32, minW, minH int) []byte {
+	// ChangeProperty(WM_NORMAL_HINTS, WM_SIZE_HINTS, 32, 18 words)
+	prop := make([]byte, 24+18*4)
+	prop[0] = 18 // ChangeProperty
+	prop[1] = 0  // PropModeReplace
+	le.PutUint32(prop[4:], win)
+	le.PutUint32(prop[8:], 40) // WM_NORMAL_HINTS
+	le.PutUint32(prop[12:], 41) // WM_SIZE_HINTS
+	prop[16] = 32
+	le.PutUint32(prop[20:], 18)
+	var flags uint32
+	if minW > 0 || minH > 0 {
+		flags = 1 << 4 // PMinSize
+	}
+	le.PutUint32(prop[24:], flags)
+	le.PutUint32(prop[24+5*4:], uint32(max(0, minW)))
+	le.PutUint32(prop[24+6*4:], uint32(max(0, minH)))
+	return prop
+}
+
+func (w *X11Window) applyMinSizeHints() {
+	if w.conn == nil || w.id == 0 {
+		return
+	}
+	scale := w.scale
+	if scale <= 0 {
+		scale = 1
+	}
+	minW, minH := 0, 0
+	if w.options.MinWidth > 0 {
+		minW = platform.PixelSize(w.options.MinWidth, scale)
+	}
+	if w.options.MinHeight > 0 {
+		minH = platform.PixelSize(w.options.MinHeight, scale)
+	}
+	_ = w.send(buildX11MinSizeHints(w.id, minW, minH))
+}
+
+func (w *X11Window) applyInitialWMState() {
+	if w.conn == nil || w.id == 0 || w.netWMStateAtom == 0 {
+		return
+	}
+	var states []uint32
+	if (w.options.Floating || w.options.PopoverWindow) && w.netWMStateAboveAtom != 0 {
+		states = append(states, w.netWMStateAboveAtom)
+	}
+	if w.options.PopoverWindow {
+		if w.netWMStateSkipTaskbarAtom != 0 {
+			states = append(states, w.netWMStateSkipTaskbarAtom)
+		}
+		if w.netWMStateSkipPagerAtom != 0 {
+			states = append(states, w.netWMStateSkipPagerAtom)
+		}
+		if w.netWMStateStickyAtom != 0 {
+			states = append(states, w.netWMStateStickyAtom)
+		}
+	}
+	if len(states) == 0 {
+		return
+	}
+	prop := make([]byte, 24+len(states)*4)
+	prop[0] = 18 // ChangeProperty
+	prop[1] = 0  // PropModeReplace
+	le.PutUint32(prop[4:], w.id)
+	le.PutUint32(prop[8:], w.netWMStateAtom)
+	le.PutUint32(prop[12:], 4) // ATOM
+	prop[16] = 32
+	le.PutUint32(prop[20:], uint32(len(states)))
+	for i, atom := range states {
+		le.PutUint32(prop[24+i*4:], atom)
+	}
+	_ = w.send(prop)
+}
+
+// Minimize requests that the X11 window manager iconify w via ICCCM WM_CHANGE_STATE.
 func (w *X11Window) Minimize() {
 	if w == nil || w.app == nil {
 		return
 	}
 	w.app.Post(func() {
-		if w.conn != nil && w.id != 0 {
-			w.setVisible(false)
+		if w.conn == nil || w.id == 0 || w.root == 0 || w.wmChangeStateAtom == 0 {
+			return
 		}
+		ev := buildX11ClientMessage(w.id, w.wmChangeStateAtom, x11IconicState, 0, 0, 0, 0)
+		_ = w.send(buildX11SendEvent(w.root, x11SubstructureRedirectMask|x11SubstructureNotifyMask, ev))
 	})
 }
 
-// Maximize triggers a layout invalidation on w.
+// Maximize toggles w's maximized state via EWMH _NET_WM_STATE.
 func (w *X11Window) Maximize() {
 	if w == nil || w.app == nil {
 		return
 	}
 	w.app.Post(func() {
-		if w.conn != nil && w.id != 0 {
-			w.manager.InvalidateLayout()
+		if w.conn == nil || w.id == 0 || w.root == 0 || w.netWMStateAtom == 0 {
+			return
 		}
+		ev := buildX11ClientMessage(
+			w.id, w.netWMStateAtom,
+			x11NetWMStateToggle, w.netWMStateMaxHorzAtom, w.netWMStateMaxVertAtom, 1, 0,
+		)
+		_ = w.send(buildX11SendEvent(w.root, x11SubstructureRedirectMask|x11SubstructureNotifyMask, ev))
 	})
 }
 
@@ -216,7 +341,12 @@ func (w *X11Window) SetSize(width, height int) error {
 
 // SetPosition requests moving the window to (x, y) in screen coordinates.
 func (w *X11Window) SetPosition(x, y int) {
-	if w == nil || w.app == nil {
+	if w == nil {
+		return
+	}
+	w.options.X, w.options.Y = x, y
+	w.options.HasPosition = true
+	if w.app == nil {
 		return
 	}
 	w.app.Post(func() {
@@ -233,13 +363,27 @@ func (w *X11Window) SetPosition(x, y int) {
 	})
 }
 
-// SetMinSize stores minimum logical client dimensions (no-op on X11 WM hints for now).
-func (w *X11Window) SetMinSize(_, _ int) {}
+// SetMinSize sets the minimum logical client dimensions via ICCCM WM_NORMAL_HINTS.
+func (w *X11Window) SetMinSize(width, height int) {
+	if w == nil {
+		return
+	}
+	if width < 0 {
+		width = 0
+	}
+	if height < 0 {
+		height = 0
+	}
+	w.options.MinWidth, w.options.MinHeight = width, height
+	if w.app != nil && w.running {
+		w.app.Post(w.applyMinSizeHints)
+	}
+}
 
 // Capabilities reports the live desktop features supported by w's X11 session.
 func (w *X11Window) Capabilities() platform.Capabilities {
 	c := X11Capabilities()
-	c.FileDialog = w.portal
+	c.FileDialog = w.portal || w.dialogHelper != ""
 	c.IME = w.ime != nil
 	return c
 }

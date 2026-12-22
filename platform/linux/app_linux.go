@@ -5,6 +5,7 @@ package linux
 import (
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -41,11 +42,17 @@ type App struct {
 	wakeFD   int
 	autoQuit bool // legacy Window.Run
 	runErr   error
-	trayMu     sync.Mutex
-	tray       *TrayOptions
-	trayHost   *linuxTray
-	deepLinkMu sync.Mutex
-	onDeepLink func(string)
+	trayMu       sync.Mutex
+	tray         *TrayOptions
+	trayHost     *linuxTray
+	deepLinks    platform.DeepLinkQueue
+	deepLinkMu    sync.Mutex
+	deepLinkHost  *linuxDeepLinkHost
+	themeMu       sync.Mutex
+	themeHandler  func(bool)
+	darkMode      atomic.Bool
+	darkModeKnown atomic.Bool
+	themeMonitor  *linuxThemeMonitor
 }
 
 var appMu sync.Mutex
@@ -128,15 +135,30 @@ func (a *App) SetTrayTitle(title string) {
 	}
 }
 
-// OnDeepLink registers a callback invoked when the application receives an
-// incoming deep-link URI. Passing nil clears the handler.
+// OnDeepLink registers a callback invoked on the Linux UI thread when the
+// application receives an incoming deep-link URI. Any URIs received before a
+// handler is registered are queued and delivered once fn is set. Passing nil
+// clears the handler.
 func (a *App) OnDeepLink(fn func(uri string)) {
 	if a == nil {
 		return
 	}
-	a.deepLinkMu.Lock()
-	a.onDeepLink = fn
-	a.deepLinkMu.Unlock()
+	var run func(func())
+	if a.running.Load() {
+		run = a.Post
+	}
+	a.deepLinks.SetHandler(fn, run)
+}
+
+func (a *App) dispatchDeepLink(rawURI string) {
+	if a == nil {
+		return
+	}
+	var run func(func())
+	if a.running.Load() {
+		run = a.Post
+	}
+	a.deepLinks.Dispatch(rawURI, run)
 }
 
 // Tray returns the currently configured [TrayOptions] and whether a tray item is active.
@@ -248,6 +270,8 @@ func (a *App) Run() error {
 	a.running.Store(true)
 	a.queue.SetWake(a.wake)
 	defer func() {
+		a.stopThemeMonitor()
+		a.stopDeepLinkHost()
 		a.RemoveTray()
 		a.queue.SetWake(nil)
 		a.queue.Quit()
@@ -267,6 +291,9 @@ func (a *App) Run() error {
 			return err
 		}
 	}
+	a.startThemeMonitor()
+	a.startDeepLinkHost()
+	a.dispatchLaunchArgs(os.Args[1:])
 	epfd, err := syscall.EpollCreate1(syscall.EPOLL_CLOEXEC)
 	if err != nil {
 		return err

@@ -5,20 +5,23 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Direct JNI implementation of [NativeFormsBridge] backed by a Go
  * `-buildmode=c-shared` library (no gomobile / gobind runtime required).
+ *
+ * Simple apps construct `JniNativeFormsBridge(host, libraryName)` directly.
+ * Apps that manage their own Go session handle (for example with additional
+ * domain JNI methods) can wrap a registered UI bridge handle via [fromHandle]
+ * and delegate `NativeFormsBridge by uiBridge`.
  */
-class JniNativeFormsBridge(
-    host: NativeFormsHost,
-    libraryName: String = DEFAULT_LIBRARY_NAME
+class JniNativeFormsBridge private constructor(
+    initialHandle: Long,
+    private val ownsSession: Boolean,
 ) : NativeFormsBridge, AutoCloseable {
 
-    private val handle: AtomicLong
+    private val handle = AtomicLong(initialHandle)
 
-    init {
-        ensureLoaded(libraryName)
-        val created = nativeNewSession(host)
-        check(created != 0L) { "nativeNewSession failed to initialize Go session" }
-        handle = AtomicLong(created)
-    }
+    constructor(
+        host: NativeFormsHost,
+        libraryName: String = DEFAULT_LIBRARY_NAME,
+    ) : this(createSession(host, libraryName), ownsSession = true)
 
     private fun currentHandle(): Long = handle.get()
 
@@ -60,6 +63,17 @@ class JniNativeFormsBridge(
     override fun onBackPressed(): Boolean {
         val h = currentHandle()
         return h != 0L && nativeOnBackPressed(h)
+    }
+
+    override fun onKeyEvent(
+        action: Int,
+        keyCode: Int,
+        metaState: Int,
+        unicodeChar: Int,
+        repeat: Boolean
+    ): Boolean {
+        val h = currentHandle()
+        return h != 0L && nativeOnKeyEvent(h, action, keyCode, metaState, unicodeChar, repeat)
     }
 
     override fun onCommitText(text: String) {
@@ -127,19 +141,9 @@ class JniNativeFormsBridge(
         return if (h != 0L) nativeGetSelectionEnd(h) else -1
     }
 
-    fun selectTab(tabId: String) {
-        val h = currentHandle()
-        if (h != 0L) nativeSelectTab(h, tabId)
-    }
-
-    fun lastFrameSummary(): String {
-        val h = currentHandle()
-        return if (h != 0L) nativeLastFrameSummary(h) else ""
-    }
-
     override fun close() {
         val h = handle.getAndSet(0L)
-        if (h != 0L) {
+        if (h != 0L && ownsSession) {
             nativeCloseSession(h)
         }
     }
@@ -150,10 +154,33 @@ class JniNativeFormsBridge(
         private val loadedLibs = HashSet<String>()
 
         @Synchronized
-        private fun ensureLoaded(libraryName: String) {
+        fun ensureLoaded(libraryName: String) {
             if (loadedLibs.add(libraryName)) {
                 System.loadLibrary(libraryName)
             }
+        }
+
+        private fun createSession(host: NativeFormsHost, libraryName: String): Long {
+            ensureLoaded(libraryName)
+            val created = nativeNewSession(host)
+            check(created != 0L) { "nativeNewSession failed to initialize Go session" }
+            return created
+        }
+
+        /**
+         * Wraps an existing UI bridge handle registered in Go via
+         * `platform/android/jni.RegisterBridge`. Closing the returned wrapper
+         * detaches the handle locally without closing the parent Go session
+         * unless [ownsSession] is set to true.
+         */
+        fun fromHandle(
+            handle: Long,
+            libraryName: String = DEFAULT_LIBRARY_NAME,
+            ownsSession: Boolean = false,
+        ): JniNativeFormsBridge {
+            ensureLoaded(libraryName)
+            check(handle != 0L) { "invalid nativeForms bridge handle (0)" }
+            return JniNativeFormsBridge(handle, ownsSession)
         }
 
         @JvmStatic
@@ -215,6 +242,16 @@ class JniNativeFormsBridge(
         private external fun nativeOnBackPressed(handle: Long): Boolean
 
         @JvmStatic
+        private external fun nativeOnKeyEvent(
+            handle: Long,
+            action: Int,
+            keyCode: Int,
+            metaState: Int,
+            unicodeChar: Int,
+            repeat: Boolean
+        ): Boolean
+
+        @JvmStatic
         private external fun nativeOnCommitText(handle: Long, text: String)
 
         @JvmStatic
@@ -261,11 +298,5 @@ class JniNativeFormsBridge(
 
         @JvmStatic
         private external fun nativeGetSelectionEnd(handle: Long): Int
-
-        @JvmStatic
-        private external fun nativeSelectTab(handle: Long, tabId: String)
-
-        @JvmStatic
-        private external fun nativeLastFrameSummary(handle: Long): String
     }
 }

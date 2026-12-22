@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,14 +28,17 @@ type App struct {
 	wakeMu      sync.Mutex
 	wakeFn      func()
 	autoQuit    bool // legacy Run(windows...)
-	trayMu           sync.Mutex
-	pendingTray      *TrayOptions
-	statusItem       objc.ID
-	trayMenu         objc.ID
-	trayActions      map[int]func()
-	deepLinkMu       sync.Mutex
-	onDeepLink       func(string)
-	pendingDeepLinks []string
+	trayMu      sync.Mutex
+	pendingTray *TrayOptions
+	statusItem  objc.ID
+	trayMenu    objc.ID
+	trayActions             map[int]func()
+	deepLinks               platform.DeepLinkQueue
+	themeMu                 sync.Mutex
+	themeHandler            func(bool)
+	darkMode                atomic.Bool
+	darkModeKnown           atomic.Bool
+	themeObserverRegistered bool
 }
 
 // NewApp creates a macOS [App] owning an AppKit event loop.
@@ -120,54 +122,22 @@ func (a *App) OnDeepLink(fn func(uri string)) {
 	if a == nil {
 		return
 	}
-	a.deepLinkMu.Lock()
-	a.onDeepLink = fn
-	var queued []string
-	if fn != nil && len(a.pendingDeepLinks) > 0 {
-		queued = a.pendingDeepLinks
-		a.pendingDeepLinks = nil
-	}
-	a.deepLinkMu.Unlock()
-	if len(queued) == 0 {
-		return
-	}
-	deliver := func() {
-		for _, uri := range queued {
-			fn(uri)
-		}
-	}
+	var run func(func())
 	if a.running.Load() {
-		a.runOnMain(deliver)
-	} else {
-		deliver()
+		run = a.runOnMain
 	}
+	a.deepLinks.SetHandler(fn, run)
 }
-
-const maxPendingDeepLinks = 64
 
 func (a *App) dispatchDeepLink(rawURI string) {
 	if a == nil {
 		return
 	}
-	uri := strings.TrimSpace(rawURI)
-	if uri == "" {
-		return
-	}
-	a.deepLinkMu.Lock()
-	fn := a.onDeepLink
-	if fn == nil {
-		if len(a.pendingDeepLinks) < maxPendingDeepLinks {
-			a.pendingDeepLinks = append(a.pendingDeepLinks, uri)
-		}
-		a.deepLinkMu.Unlock()
-		return
-	}
-	a.deepLinkMu.Unlock()
+	var run func(func())
 	if a.running.Load() {
-		a.runOnMain(func() { fn(uri) })
-	} else {
-		fn(uri)
+		run = a.runOnMain
 	}
+	a.deepLinks.Dispatch(rawURI, run)
 }
 
 func (a *App) runOnMain(fn func()) {
@@ -277,6 +247,7 @@ func (a *App) Run() error {
 			msgSend0(wakeEvent, selRelease)
 		}
 		a.queue.Quit()
+		a.unregisterThemeObserver()
 		if appDelegateID != 0 {
 			app.app.Send(selector("setDelegate:"), objc.ID(0))
 		}
@@ -298,6 +269,9 @@ func (a *App) Run() error {
 	if appDelegateID != 0 {
 		app.app.Send(selector("setDelegate:"), appDelegateID)
 	}
+	a.darkMode.Store(querySystemDarkMode())
+	a.darkModeKnown.Store(true)
+	a.registerThemeObserver()
 	app.app.Send(selector("finishLaunching"))
 	if len(a.windows) > 0 {
 		app.app.Send(selector("activateIgnoringOtherApps:"), true)

@@ -245,6 +245,50 @@ class NativeFormsView @JvmOverloads constructor(
         return true
     }
 
+    // --- Hardware keyboard input ---
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null || isSystemKey(keyCode)) {
+            return super.onKeyDown(keyCode, event)
+        }
+        val b = bridge ?: return super.onKeyDown(keyCode, event)
+        val handled = b.onKeyEvent(
+            NativeFormsBridge.KEY_ACTION_DOWN,
+            keyCode,
+            event.metaState,
+            event.unicodeChar,
+            event.repeatCount > 0
+        )
+        return handled || super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null || isSystemKey(keyCode)) {
+            return super.onKeyUp(keyCode, event)
+        }
+        val b = bridge ?: return super.onKeyUp(keyCode, event)
+        val handled = b.onKeyEvent(
+            NativeFormsBridge.KEY_ACTION_UP,
+            keyCode,
+            event.metaState,
+            event.unicodeChar,
+            false
+        )
+        return handled || super.onKeyUp(keyCode, event)
+    }
+
+    private fun isSystemKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_BACK,
+        KeyEvent.KEYCODE_HOME,
+        KeyEvent.KEYCODE_POWER,
+        KeyEvent.KEYCODE_VOLUME_UP,
+        KeyEvent.KEYCODE_VOLUME_DOWN,
+        KeyEvent.KEYCODE_VOLUME_MUTE,
+        KeyEvent.KEYCODE_CAMERA,
+        KeyEvent.KEYCODE_APP_SWITCH -> true
+        else -> false
+    }
+
     // --- IME / InputConnection ---
 
     override fun onCheckIsTextEditor(): Boolean = true

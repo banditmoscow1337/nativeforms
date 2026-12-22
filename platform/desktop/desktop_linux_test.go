@@ -43,11 +43,16 @@ type failingAddDriver struct {
 	added Window
 }
 
-func (d *failingAddDriver) Run() error                { return nil }
-func (d *failingAddDriver) Post(func())               {}
-func (d *failingAddDriver) Quit()                     {}
-func (d *failingAddDriver) SetTray(TrayOptions) error { return nil }
-func (d *failingAddDriver) RemoveTray()               {}
+func (d *failingAddDriver) Run() error                    { return nil }
+func (d *failingAddDriver) Post(func())                   {}
+func (d *failingAddDriver) Quit()                         {}
+func (d *failingAddDriver) SetTray(TrayOptions) error     { return nil }
+func (d *failingAddDriver) RemoveTray()                   {}
+func (d *failingAddDriver) TrayAnchor() (ui.Rect, bool)   { return ui.Rect{}, false }
+func (d *failingAddDriver) SetTrayTitle(string)           {}
+func (d *failingAddDriver) OnDeepLink(func(string))       {}
+func (d *failingAddDriver) DarkMode() bool                { return false }
+func (d *failingAddDriver) OnThemeChanged(func(bool))     {}
 func (d *failingAddDriver) Add(w Window) error {
 	d.added = w
 	return d.err

@@ -35,7 +35,9 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 	switch backend {
 	case "wayland":
 		return linux.NewWayland(manager, linux.WaylandOptions{
-			Title: options.Title, Width: options.Width, Height: options.Height, Scale: options.Scale, Graphics: options.Graphics,
+			Title: options.Title, Width: options.Width, Height: options.Height,
+			MinWidth: options.MinWidth, MinHeight: options.MinHeight,
+			Scale: options.Scale, Graphics: options.Graphics,
 			Frameless: options.Frameless, HideWindowControls: options.HideWindowControls,
 			OnReady: func(w *linux.WaylandWindow) {
 				if options.OnReady != nil {
@@ -48,6 +50,7 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 				}
 				return platform.CloseWindow
 			},
+			OnFocusChanged: options.OnFocusChanged,
 		}), nil
 	case "x11":
 		x11Scale := options.X11Scale
@@ -55,8 +58,12 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 			x11Scale = options.Scale
 		}
 		return linux.NewX11(manager, linux.X11Options{
-			Title: options.Title, Width: options.Width, Height: options.Height, Scale: x11Scale, Graphics: options.Graphics,
+			Title: options.Title, Width: options.Width, Height: options.Height,
+			X: options.X, Y: options.Y, HasPosition: options.HasPosition,
+			MinWidth: options.MinWidth, MinHeight: options.MinHeight,
+			Scale: x11Scale, Graphics: options.Graphics,
 			Frameless: options.Frameless, HideWindowControls: options.HideWindowControls,
+			Floating: options.Floating, PopoverWindow: options.PopoverWindow,
 			OnReady: func(w *linux.X11Window) {
 				if options.OnReady != nil {
 					options.OnReady(w)
@@ -68,6 +75,7 @@ func newWindow(manager *ui.Manager, options Options) (Window, error) {
 				}
 				return platform.CloseWindow
 			},
+			OnFocusChanged: options.OnFocusChanged,
 		}), nil
 	default:
 		return nil, fmt.Errorf("desktop: unknown Linux backend %q", backend)

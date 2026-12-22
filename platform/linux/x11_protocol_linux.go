@@ -275,6 +275,10 @@ func (w *X11Window) createWindow() error {
 	request[0] = 1
 	le.PutUint32(request[4:], w.id)
 	le.PutUint32(request[8:], w.root)
+	if w.options.HasPosition || w.options.X != 0 || w.options.Y != 0 {
+		le.PutUint16(request[12:], uint16(int16(w.options.X)))
+		le.PutUint16(request[14:], uint16(int16(w.options.Y)))
+	}
 	le.PutUint16(request[16:], uint16(w.width))
 	le.PutUint16(request[18:], uint16(w.height))
 	le.PutUint16(request[22:], 1)
@@ -307,6 +311,14 @@ func (w *X11Window) createWindow() error {
 		{"TARGETS", &w.targetsAtom}, {"TEXT", &w.textAtom},
 		{"_NATIVEFORMS_CLIPBOARD", &w.selectionProperty},
 		{"_MOTIF_WM_HINTS", &w.motifHintsAtom},
+		{"WM_CHANGE_STATE", &w.wmChangeStateAtom},
+		{"_NET_WM_STATE", &w.netWMStateAtom},
+		{"_NET_WM_STATE_MAXIMIZED_HORZ", &w.netWMStateMaxHorzAtom},
+		{"_NET_WM_STATE_MAXIMIZED_VERT", &w.netWMStateMaxVertAtom},
+		{"_NET_WM_STATE_ABOVE", &w.netWMStateAboveAtom},
+		{"_NET_WM_STATE_SKIP_TASKBAR", &w.netWMStateSkipTaskbarAtom},
+		{"_NET_WM_STATE_SKIP_PAGER", &w.netWMStateSkipPagerAtom},
+		{"_NET_WM_STATE_STICKY", &w.netWMStateStickyAtom},
 	} {
 		*entry.dst, err = w.atom(entry.name)
 		if err != nil {
@@ -327,6 +339,12 @@ func (w *X11Window) createWindow() error {
 	}
 	if w.options.Frameless || w.options.HideWindowControls {
 		w.applyMotifHints()
+	}
+	if w.options.MinWidth > 0 || w.options.MinHeight > 0 {
+		w.applyMinSizeHints()
+	}
+	if w.options.Floating || w.options.PopoverWindow {
+		w.applyInitialWMState()
 	}
 	title := w.options.Title
 	if title == "" {

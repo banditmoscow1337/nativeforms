@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ui "github.com/banditmoscow1337/nativeforms/core"
+	"github.com/banditmoscow1337/nativeforms/internal/vksurface"
 	"github.com/banditmoscow1337/nativeforms/platform"
 	"github.com/banditmoscow1337/nativeforms/render"
 	"github.com/banditmoscow1337/nativeforms/software"
@@ -54,17 +55,25 @@ func (w *X11Window) appStart() error {
 	w.originDirty = true
 	w.running = true
 	w.portal = portalAvailable()
+	if !w.portal {
+		w.dialogKind, w.dialogHelper = fallbackDialogHelper()
+	}
 	w.ime = openLinuxIME(w.manager)
 	if w.ime != nil {
 		w.ime.scale = w.effectiveScale()
 	}
-	selection, err := software.Open(w.options.Graphics, nil)
+	selection, err := software.Open(w.options.Graphics, func() (render.Backend, error) {
+		return newX11VulkanBackend(w.id, w.width, w.height)
+	})
 	if err != nil {
 		return err
 	}
 	w.renderer = selection.Backend
 	w.fallbackReason = selection.FallbackReason()
 	w.lastFrame = time.Now()
+	if w.manager.FontContext() == nil {
+		w.manager.SetFontContext(LoadSystemFonts())
+	}
 	w.manager.SetInteractive(true)
 	w.manager.SetClipboardHandlers(w.ClipboardText, w.SetClipboardText)
 	w.manager.SetWakeHandler(w.app.wake)
@@ -125,7 +134,7 @@ func (w *X11Window) appStep(read bool) (time.Time, error) {
 				delete(w.transfers, k)
 			}
 		}
-		if !w.hidden.Load() && (w.framebuffer == nil || w.manager.NeedsFrame()) {
+		if !w.hidden.Load() && (!w.firstFrameDone || w.manager.NeedsFrame()) {
 			if err := w.paint(); err != nil {
 				return time.Time{}, err
 			}
@@ -191,6 +200,28 @@ func (w *X11Window) paint() error {
 		return fmt.Errorf("x11: framebuffer exceeds 64 megapixels")
 	}
 	renderScale := w.effectiveScale()
+	now := time.Now()
+	w.manager.BeginFrame(platform.LogicalSize(w.width, renderScale), platform.LogicalSize(w.height, renderScale), now.Sub(w.lastFrame).Seconds())
+	w.lastFrame = now
+	w.firstFrameDone = true
+	trace := w.manager.FrameTrace()
+	frame := w.manager.Frame()
+	if gpu, ok := w.renderer.(*vksurface.Backend); ok {
+		gpu.SetDrawableSize(w.width, w.height)
+		err := gpu.RenderAtScale(frame, nil, renderScale)
+		trace.RecordRenderStats(gpu.RenderStats())
+		if err == nil {
+			trace.RecordDamage(w.width, w.height)
+			trace.Finish("hardware/vulkan", w.fallbackReason)
+			return nil
+		}
+		w.fallbackReason = err.Error()
+		fallback, fbErr := render.Failover(gpu, err, func() (render.Backend, error) { return software.New(), nil })
+		if fbErr != nil {
+			return fmt.Errorf("x11: Vulkan fallback: %w", fbErr)
+		}
+		w.renderer = fallback
+	}
 	if w.framebuffer == nil || w.framebuffer.Bounds().Dx() != w.width || w.framebuffer.Bounds().Dy() != w.height || w.lastRenderScale != renderScale {
 		if w.framebuffer == nil || w.framebuffer.Bounds().Dx() != w.width || w.framebuffer.Bounds().Dy() != w.height {
 			w.framebuffer = image.NewRGBA(image.Rect(0, 0, w.width, w.height))
@@ -204,11 +235,6 @@ func (w *X11Window) paint() error {
 		w.stagingValid = false
 		w.prevList = nil
 	}
-	now := time.Now()
-	w.manager.BeginFrame(platform.LogicalSize(w.width, renderScale), platform.LogicalSize(w.height, renderScale), now.Sub(w.lastFrame).Seconds())
-	w.lastFrame = now
-	trace := w.manager.FrameTrace()
-	frame := w.manager.Frame()
 	rasterStart := trace.Start()
 	var dirty image.Rectangle
 	if regionRenderer, ok := w.renderer.(interface {
